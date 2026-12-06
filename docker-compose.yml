@@ -2,12 +2,13 @@ services:
   db:
     image: postgres:16-alpine
     container_name: shelf-db
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: shelf_user
-      POSTGRES_PASSWORD: shelf_password
-      POSTGRES_DB: shelf_db
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -19,10 +20,11 @@ services:
   backend:
     build: ./backend
     container_name: shelf-backend
+    restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8000}:8000"
     environment:
-      DATABASE_URL: postgresql+psycopg://shelf_user:shelf_password@db:5432/shelf_db
+      DATABASE_URL: ${DATABASE_URL}
     depends_on:
       db:
         condition: service_healthy
@@ -30,10 +32,12 @@ services:
   frontend:
     build: ./frontend
     container_name: shelf-frontend
+    restart: unless-stopped
     ports:
-      - "3000:80"
+      - "${FRONTEND_PORT:-3000}:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   pgdata:
