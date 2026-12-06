@@ -1,82 +1,320 @@
 # Shelf
 
-A small reading-list app: React + TypeScript frontend, FastAPI backend, PostgreSQL.
-Built as the application layer for a DevOps project: containers, nginx, Kubernetes,
-and monitoring are intentionally not included.
+A full-stack reading-list application used as a hands-on DevOps learning and portfolio project.
 
-## Layout
+Shelf is designed to practice building, containerizing, testing, deploying, securing, monitoring, and automating an application across Docker Compose and, later, Kubernetes environments.
 
+The project documents practical infrastructure work, engineering decisions, and progress while building toward cloud infrastructure and Kubernetes deployment.
+
+## Project Overview
+
+Shelf is a small reading-list application consisting of:
+
+- **Frontend:** React 18 + TypeScript (Vite)
+- **Backend:** FastAPI + SQLAlchemy 2 + psycopg 3
+- **Database:** PostgreSQL 16
+
+### Current Deployment Environment
+
+- Docker Compose running the frontend (Nginx), backend (FastAPI), and PostgreSQL.
+- Private remote access to the development VM through Tailscale.
+
+### Planned Environments and Capabilities
+
+- Docker image publishing to GitHub Container Registry (GHCR).
+- Continuous deployment.
+- Kubernetes (K3s) deployment with Helm.
+- Monitoring and alerting with Prometheus and Grafana.
+- Prometheus metrics endpoint is already implemented.
+
+---
+
+## Architecture
+
+### Current Architecture
+
+```text
+                     Client
+                       |
+                Host / Tailscale
+                       |
+                Frontend (Nginx)
+                    :80
+                       |
+              +--------+--------+
+              |                 |
+          Static files       /api, /health
+                                |
+                         Backend (FastAPI)
+                             :8000
+                                |
+                         PostgreSQL 16
+                                |
+                          Named Volume
+                            (pgdata)
 ```
-backend/    FastAPI + SQLAlchemy 2.0 + psycopg 3
-frontend/   Vite + React 18 + TypeScript
+
+### Component Responsibilities
+
+- **Frontend:** Serves the built React application and reverse-proxies `/api/` and `/health/` requests to the backend.
+- **Backend:** Stateless FastAPI application exposing API endpoints, liveness, readiness, and Prometheus metrics.
+- **Database:** PostgreSQL 16 stores application data in a Docker named volume.
+- **Nginx:** Handles static file serving and reverse proxying inside the frontend container.
+
+---
+
+## Technology Stack
+
+| Area | Technologies |
+|---|---|
+| Frontend | React 18, TypeScript, Vite |
+| Backend | Python 3.12, FastAPI, Uvicorn |
+| Database | PostgreSQL 16 |
+| ORM / Database Access | SQLAlchemy 2, psycopg 3 |
+| Containers | Docker, Docker Compose |
+| Reverse Proxy | Nginx |
+| CI | GitHub Actions |
+| Container Registry | GitHub Container Registry (GHCR) |
+| Private Access | Tailscale, SSH |
+| Metrics | Prometheus client (`/metrics`) |
+
+---
+
+## Repository Structure
+
+```text
+shelf-devops/
+├── backend/
+│   ├── app/
+│   │   ├── routers/
+│   │   │   ├── __init__.py
+│   │   │   ├── books.py
+│   │   │   └── health.py
+│   │   ├── __init__.py
+│   │   ├── config.py
+│   │   ├── database.py
+│   │   ├── main.py
+│   │   ├── models.py
+│   │   └── schemas.py
+│   ├── tests/
+│   │   ├── __init__.py
+│   │   ├── conftest.py
+│   │   ├── test_books.py
+│   │   └── test_health.py
+│   ├── Dockerfile
+│   ├── pytest.ini
+│   ├── requirements-dev.txt
+│   └── requirements.txt
+│
+├── frontend/
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── ApiStatus.tsx
+│   │   │   ├── BookForm.tsx
+│   │   │   └── BookRow.tsx
+│   │   ├── api.ts
+│   │   ├── App.tsx
+│   │   ├── main.tsx
+│   │   ├── styles.css
+│   │   └── types.ts
+│   ├── Dockerfile
+│   ├── index.html
+│   ├── nginx.conf
+│   ├── package.json
+│   ├── tsconfig.json
+│   └── vite.config.ts
+│
+├── docs/
+│   └── progress-log/
+│       ├── 2026-12-03.md
+│       ├── 2026-12-04.md
+│       └── 2026-12-06.md
+│
+├── docker-compose.yml
+└── README.md
 ```
 
-## Endpoints
+---
 
-| Method | Path                  | Notes                                             |
-|--------|-----------------------|---------------------------------------------------|
-| GET    | `/health/alive`       | Always 200 while the process runs (liveness)      |
-| GET    | `/health/ready`       | 200 if Postgres answers, otherwise 503 (readiness)|
-| GET    | `/metrics`            | Prometheus metrics                                |
-| GET    | `/api/books`          | Filters: `status`, `q`, `limit`, `offset`         |
-| POST   | `/api/books`          | Create                                            |
-| GET    | `/api/books/{id}`     | Read                                              |
-| PATCH  | `/api/books/{id}`     | Partial update                                    |
-| DELETE | `/api/books/{id}`     | Delete (204)                                      |
-| GET    | `/api/docs`           | Swagger UI                                        |
+## API Endpoints
 
-The frontend only uses relative URLs (`/api/...`, `/health/...`). Whatever serves it
-must route `/api` and `/health` to the backend; Vite's dev proxy does this locally.
-
-## Backend configuration (env vars)
-
-| Variable | Default | |
+| Method | Endpoint | Description |
 |---|---|---|
-| `DATABASE_URL` | unset | Full URL; wins over the parts below if set |
-| `POSTGRES_HOST` / `PORT` / `DB` / `USER` / `PASSWORD` | `localhost` / `5432` / `readshelf` / `readshelf` / `readshelf` | |
-| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated |
-| `LOG_LEVEL` | `INFO` | |
+| `GET` | `/health/alive` | Liveness check — returns 200 while the process is running. |
+| `GET` | `/health/ready` | Readiness check — returns 200 if PostgreSQL is reachable, otherwise 503. |
+| `GET` | `/metrics` | Prometheus metrics endpoint. |
+| `GET` | `/api/books` | List books with optional filtering and pagination. |
+| `POST` | `/api/books` | Create a book. |
+| `GET` | `/api/books/{id}` | Retrieve a specific book. |
+| `PATCH` | `/api/books/{id}` | Partially update a book. |
+| `DELETE` | `/api/books/{id}` | Delete a book. Returns 204 on success. |
+| `GET` | `/api/docs` | Swagger UI documentation. |
 
-Behaviour worth knowing for the infra side:
+### Books API Query Parameters
 
-- The app starts even if Postgres is down. `/health/alive` stays 200, `/health/ready` returns 503.
-- Tables are created with `create_all` on startup and on the first successful readiness
-  check. It's idempotent, but not a real migration story; swapping it for Alembic run as a
-  separate job is a natural next step.
-- Stateless: run as many replicas as you like. The backend listens on port 8000.
-- `/metrics` skips the two health endpoints so probe traffic doesn't skew the numbers.
+`GET /api/books` supports:
 
-## Run locally
+- `status` — filter books by status.
+- `q` — search books.
+- `limit` — maximum number of results.
+- `offset` — pagination offset.
 
-Postgres (any way you like), for example:
+The frontend uses relative URLs (`/api/...` and `/health/...`).
+
+Nginx inside the frontend container reverse-proxies these requests to the backend.
+
+---
+
+## Running with Docker Compose
+
+### Prerequisites
+
+Make sure the following tools are installed:
+
+- Docker Engine
+- Docker Compose plugin
+- Git
+
+### 1. Clone the Repository
 
 ```bash
-docker run -d --name shelf-db -p 5432:5432 \
-  -e POSTGRES_USER=readshelf -e POSTGRES_PASSWORD=readshelf -e POSTGRES_DB=readshelf \
-  postgres:16
+git clone https://github.com/KuroHakke003/shelf-devops.git
+cd shelf-devops
 ```
 
-Backend (Python 3.12 recommended):
+### 2. Configure Environment Variables
+
+Create your local environment file:
 
 ```bash
-cd backend
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
 cp .env.example .env
-uvicorn app.main:app --reload --port 8000
-pytest
 ```
 
-Frontend (Node 20+):
+Edit `.env` and configure the required values.
+
+**Important:** Never commit `.env` or expose application secrets in the repository.
+
+### 3. Start the Application
+
+Build the images and start all services in the background:
 
 ```bash
-cd frontend
-npm install
-npm run dev        # http://localhost:5173
-npm run build      # static files in dist/
+docker compose up --build -d
 ```
 
-## Tests
+### 4. Check Service Status
 
-`pytest` runs against in-memory SQLite, so no Postgres is needed. The health tests cover
-`/health/alive` → 200 (including when the DB is down) and `/health/ready` → 200 / 503.
+```bash
+docker compose ps
+```
+
+### 5. Inspect Logs
+
+```bash
+docker compose logs -f
+```
+
+### 6. Access the Application
+
+| Service | URL |
+|---|---|
+| Frontend | `http://localhost:3000` (or configured host port) |
+| Backend directly | `http://localhost:8000` (if exposed) |
+| API documentation | `http://localhost:8000/api/docs` (if backend is exposed) |
+
+The frontend's Nginx listens on port 80 inside its container. The host port is configured through Docker Compose environment settings.
+
+---
+
+## Application Behaviour
+
+### Health Checks
+
+The backend is designed to start even when PostgreSQL is temporarily unavailable.
+
+- `/health/alive` returns HTTP 200 while the application process is running.
+- `/health/ready` returns HTTP 503 until PostgreSQL becomes reachable.
+- Once PostgreSQL is available, readiness returns HTTP 200.
+
+This separates application liveness from dependency availability.
+
+### Database Initialization
+
+Database tables are currently created using SQLAlchemy's `create_all` during application startup / the first successful database initialization.
+
+This operation is idempotent for existing tables.
+
+**Future improvement:** Introduce Alembic for proper database schema migrations.
+
+---
+
+## Continuous Integration (CI)
+
+**Workflow:** `.github/workflows/ci.yml`
+
+GitHub Actions runs the CI pipeline on every push and pull request targeting `main`.
+
+### Pipeline Jobs
+
+| Job | Steps |
+|---|---|
+| Backend | Python 3.12 → Install dependencies → Run pytest |
+| Frontend | Node.js 20 → Install dependencies → TypeScript typecheck → Production build |
+
+### Testing Environment
+
+- Backend tests run against in-memory SQLite.
+- No external PostgreSQL instance is required for the current CI test suite.
+- Frontend typechecking and production builds are validated independently.
+
+---
+
+## Project Roadmap
+
+### Completed
+
+- [x] Application layer (FastAPI + React + PostgreSQL).
+- [x] Health checks (liveness and readiness).
+- [x] Prometheus metrics endpoint.
+- [x] Backend Dockerfile.
+- [x] Multi-stage frontend Dockerfile.
+- [x] Docker Compose stack (database, backend, frontend).
+- [x] Non-root containers.
+- [x] Container healthchecks.
+- [x] `.dockerignore` configuration.
+- [x] Environment-based configuration.
+- [x] GitHub Actions CI (backend tests and frontend build).
+- [x] Private remote access to the development VM through Tailscale.
+- [x] Progress and learning logs.
+
+### In Progress / Next Steps
+
+- [ ] Build and publish Docker images to GHCR (`latest` and commit SHA tags).
+- [ ] Implement continuous deployment to the Ubuntu VM.
+- [ ] Prepare Kubernetes (K3s) manifests.
+- [ ] Create a Helm chart.
+- [ ] Deploy and configure Prometheus and Grafana.
+- [ ] Configure monitoring and alerting.
+- [ ] Implement additional security hardening and operational practices.
+
+---
+
+## Project Goals
+
+Shelf is primarily a hands-on DevOps learning and portfolio project.
+
+The main focus is to gain practical experience with:
+
+- Containerization and container orchestration.
+- CI/CD automation.
+- Infrastructure deployment and configuration.
+- Linux server administration.
+- Network security and private remote access.
+- Monitoring, metrics, and alerting.
+- Application reliability and health checks.
+- Kubernetes and Helm.
+- Operational documentation and engineering decision-making.
+
+The application provides a realistic workload for practicing infrastructure and deployment workflows.
+
+**Shelf is a learning and portfolio environment. It is not intended to be represented as a fully production-ready system.**
