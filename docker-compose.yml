@@ -18,7 +18,7 @@ services:
       retries: 5
 
   backend:
-    build: ./backend
+    image: ${BACKEND_IMAGE:-ghcr.io/kurohakke003/shelf-backend:latest}
     container_name: shelf-backend
     restart: unless-stopped
     ports:
@@ -30,7 +30,7 @@ services:
         condition: service_healthy
 
   frontend:
-    build: ./frontend
+    image: ${FRONTEND_IMAGE:-ghcr.io/kurohakke003/shelf-frontend:latest}
     container_name: shelf-frontend
     restart: unless-stopped
     ports:

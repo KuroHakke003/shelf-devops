@@ -1,0 +1,193 @@
+name: Shelf CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install
+      - run: npm run typecheck
+      - run: npm run build
+
+  build-and-push:
+    needs: [backend, frontend]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      backend_digest: ${{ steps.build_backend.outputs.digest }}
+      frontend_digest: ${{ steps.build_frontend.outputs.digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push backend
+        id: build_backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+          tags: |
+            ghcr.io/kurohakke003/shelf-backend:latest
+            ghcr.io/kurohakke003/shelf-backend:${{ github.sha }}
+
+      - name: Build and push frontend
+        id: build_frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
+          tags: |
+            ghcr.io/kurohakke003/shelf-frontend:latest
+            ghcr.io/kurohakke003/shelf-frontend:${{ github.sha }}
+
+  smoke-test:
+    needs: [build-and-push]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run container smoke check
+        env:
+          BACKEND_IMAGE: ghcr.io/kurohakke003/shelf-backend@${{ needs.build-and-push.outputs.backend_digest }}
+          FRONTEND_IMAGE: ghcr.io/kurohakke003/shelf-frontend@${{ needs.build-and-push.outputs.frontend_digest }}
+        run: |
+          docker pull "$BACKEND_IMAGE"
+          docker pull "$FRONTEND_IMAGE"
+
+          docker network create shelf-smoke-net
+          trap 'docker rm -f shelf-smoke-api shelf-smoke-web 2>/dev/null || true; docker network rm shelf-smoke-net 2>/dev/null || true' EXIT
+
+          docker run -d --name shelf-smoke-api --network shelf-smoke-net --network-alias backend "$BACKEND_IMAGE"
+          docker run -d --name shelf-smoke-web --network shelf-smoke-net "$FRONTEND_IMAGE"
+
+          for i in $(seq 1 20); do
+            if docker exec shelf-smoke-api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/alive', timeout=2).read()"; then
+              break
+            fi
+            sleep 1
+          done
+
+          docker exec shelf-smoke-api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/alive', timeout=3).read()"
+          docker exec shelf-smoke-web wget -q -O /dev/null http://127.0.0.1:80/
+
+  sign:
+    needs: [build-and-push, smoke-test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sign images by digest
+        env:
+          BACKEND_IMAGE: ghcr.io/kurohakke003/shelf-backend@${{ needs.build-and-push.outputs.backend_digest }}
+          FRONTEND_IMAGE: ghcr.io/kurohakke003/shelf-frontend@${{ needs.build-and-push.outputs.frontend_digest }}
+        run: |
+          cosign sign --yes "$BACKEND_IMAGE"
+          cosign sign --yes "$FRONTEND_IMAGE"
+
+  deploy:
+    needs: [sign]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v2
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_CLIENT_SECRET }}
+          tags: tag:ci
+
+      - name: Configure SSH and known_hosts
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          TARGET_HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$TARGET_HOST" >> ~/.ssh/known_hosts
+
+      - name: Deploy over SSH
+        env:
+          TARGET_USER: ${{ secrets.DEPLOY_USER }}
+          TARGET_HOST: ${{ secrets.DEPLOY_HOST }}
+          APP_DIR: ${{ secrets.DEPLOY_PATH }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          ssh -i ~/.ssh/id_ed25519 "${TARGET_USER}@${TARGET_HOST}" \
+            "APP_DIR='${APP_DIR}' GHCR_USER='${GHCR_USER}' GHCR_TOKEN='${GHCR_TOKEN}' IMAGE_TAG='${IMAGE_TAG}' bash -s" << 'EOF'
+            set -euo pipefail
+            cd "$APP_DIR"
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            export BACKEND_IMAGE="ghcr.io/kurohakke003/shelf-backend:${IMAGE_TAG}"
+            export FRONTEND_IMAGE="ghcr.io/kurohakke003/shelf-frontend:${IMAGE_TAG}"
+            docker compose pull backend frontend
+            docker compose up -d --remove-orphans
+          EOF
