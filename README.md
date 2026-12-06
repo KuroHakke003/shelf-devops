@@ -1,67 +1,78 @@
 # Shelf
 
-A full-stack reading-list application used as a hands-on DevOps learning and portfolio project.
+A full-stack reading-list application built as the application layer of a hands-on DevOps engineering and portfolio project.
 
-Shelf is designed to practice building, containerizing, testing, deploying, securing, monitoring, and automating an application across Docker Compose and, later, Kubernetes environments.
+Shelf provides a realistic application workload for practicing containerization, CI/CD automation, deployment, security, monitoring, and infrastructure operations.
 
-The project documents practical infrastructure work, engineering decisions, and progress while building toward cloud infrastructure and Kubernetes deployment.
+The primary focus of this project is building, deploying, and maintaining the infrastructure around an application.
 
 ## Project Overview
 
-Shelf is a small reading-list application consisting of:
+Shelf consists of three main components:
 
-- **Frontend:** React 18 + TypeScript (Vite)
-- **Backend:** FastAPI + SQLAlchemy 2 + psycopg 3
-- **Database:** PostgreSQL 16
+- **Frontend:** React 18, TypeScript, and Vite.
+- **Backend:** FastAPI, Python 3.12, and SQLAlchemy 2.
+- **Database:** PostgreSQL 16.
 
-### Current Deployment Environment
+The application provides a web interface for managing a personal reading list through a REST API.
 
-- Docker Compose running the frontend (Nginx), backend (FastAPI), and PostgreSQL.
-- Private remote access to the development VM through Tailscale.
+### Current Environment
 
-### Planned Environments and Capabilities
-
-- Docker image publishing to GitHub Container Registry (GHCR).
-- Continuous deployment.
-- Kubernetes (K3s) deployment with Helm.
-- Monitoring and alerting with Prometheus and Grafana.
-- Prometheus metrics endpoint is already implemented.
-
----
+- Docker Engine and Docker Compose.
+- Three independent application containers.
+- Nginx reverse proxy.
+- Persistent PostgreSQL storage.
+- Environment-based configuration.
+- Container health checks.
+- GitHub Actions CI/CD.
+- GitHub Container Registry (GHCR).
+- Automated image signing with Cosign.
+- Automated deployment to an Ubuntu VM.
+- Private deployment connectivity through Tailscale and SSH.
 
 ## Architecture
 
-### Current Architecture
+### Application Architecture
 
 ```text
-                     Client
-                       |
-                Host / Tailscale
-                       |
-                Frontend (Nginx)
-                    :80
-                       |
-              +--------+--------+
-              |                 |
-          Static files       /api, /health
-                                |
-                         Backend (FastAPI)
-                             :8000
-                                |
-                         PostgreSQL 16
-                                |
-                          Named Volume
-                            (pgdata)
+                    Client / Browser
+                          |
+                          v
+                  Frontend (Nginx)
+                     Port 80
+                          |
+               +----------+----------+
+               |                     |
+           Static files         /api /health
+                                     |
+                                     v
+                              Backend (FastAPI)
+                                  Port 8000
+                                     |
+                                     v
+                                PostgreSQL
+                                  Port 5432
+                                     |
+                                     v
+                              Docker Volume
+                                  pgdata
 ```
 
 ### Component Responsibilities
 
-- **Frontend:** Serves the built React application and reverse-proxies `/api/` and `/health/` requests to the backend.
-- **Backend:** Stateless FastAPI application exposing API endpoints, liveness, readiness, and Prometheus metrics.
-- **Database:** PostgreSQL 16 stores application data in a Docker named volume.
-- **Nginx:** Handles static file serving and reverse proxying inside the frontend container.
+| Component | Responsibility |
+|---|---|
+| Frontend | React-based user interface. |
+| Nginx | Serves frontend assets and reverse-proxies API and health requests. |
+| Backend | REST API, application logic, health endpoints, and metrics. |
+| PostgreSQL | Persistent application data storage. |
+| Docker Compose | Defines and manages application services. |
 
----
+The frontend communicates with the backend through relative URLs.
+
+Nginx forwards `/api/` and `/health/` requests to the backend over the internal Docker network.
+
+The frontend never accesses PostgreSQL directly.
 
 ## Technology Stack
 
@@ -70,20 +81,25 @@ Shelf is a small reading-list application consisting of:
 | Frontend | React 18, TypeScript, Vite |
 | Backend | Python 3.12, FastAPI, Uvicorn |
 | Database | PostgreSQL 16 |
-| ORM / Database Access | SQLAlchemy 2, psycopg 3 |
+| ORM | SQLAlchemy 2 |
+| Database Driver | psycopg 3 |
 | Containers | Docker, Docker Compose |
 | Reverse Proxy | Nginx |
-| CI | GitHub Actions |
-| Container Registry | GitHub Container Registry (GHCR) |
-| Private Access | Tailscale, SSH |
-| Metrics | Prometheus client (`/metrics`) |
-
----
+| CI/CD | GitHub Actions |
+| Container Registry | GitHub Container Registry |
+| Image Signing | Cosign |
+| Deployment Connectivity | Tailscale, SSH |
+| Metrics | Prometheus FastAPI Instrumentator |
 
 ## Repository Structure
 
 ```text
 shelf-devops/
+│
+├── .github/
+│   └── workflows/
+│       └── cd.yml
+│
 ├── backend/
 │   ├── app/
 │   │   ├── routers/
@@ -96,15 +112,18 @@ shelf-devops/
 │   │   ├── main.py
 │   │   ├── models.py
 │   │   └── schemas.py
+│   │
 │   ├── tests/
 │   │   ├── __init__.py
 │   │   ├── conftest.py
 │   │   ├── test_books.py
 │   │   └── test_health.py
+│   │
+│   ├── .dockerignore
 │   ├── Dockerfile
 │   ├── pytest.ini
-│   ├── requirements-dev.txt
-│   └── requirements.txt
+│   ├── requirements.txt
+│   └── requirements-dev.txt
 │
 ├── frontend/
 │   ├── src/
@@ -117,6 +136,8 @@ shelf-devops/
 │   │   ├── main.tsx
 │   │   ├── styles.css
 │   │   └── types.ts
+│   │
+│   ├── .dockerignore
 │   ├── Dockerfile
 │   ├── index.html
 │   ├── nginx.conf
@@ -130,191 +151,416 @@ shelf-devops/
 │       ├── 2026-12-04.md
 │       └── 2026-12-06.md
 │
+├── .env.example
+├── .gitignore
 ├── docker-compose.yml
 └── README.md
 ```
 
----
+## Application Features
 
-## API Endpoints
+### Reading List Management
+
+Shelf currently supports:
+
+- Creating and deleting books.
+- Retrieving individual books.
+- Listing all books.
+- Updating existing books.
+- Reading status management.
+- Book ratings (1–5).
+- Optional notes.
+- Searching by title and author.
+- Filtering by reading status.
+- Pagination.
+
+### Health Checks
+
+The backend exposes two separate health endpoints:
+
+| Endpoint | Purpose |
+|---|---|
+| `/health/alive` | Checks whether the application process is running. |
+| `/health/ready` | Checks whether the application can access PostgreSQL. |
+
+Liveness does not depend on database availability.
+
+Readiness returns HTTP 503 when PostgreSQL is unavailable and HTTP 200 when the application is ready to serve requests.
+
+### Metrics
+
+The backend exposes a Prometheus-compatible endpoint:
+
+`GET /metrics`
+
+Currently exposed metrics include HTTP request counts, request duration, and in-progress requests.
+
+A complete Prometheus and Grafana monitoring stack is planned for a future infrastructure stage.
+
+## API Reference
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/health/alive` | Liveness check — returns 200 while the process is running. |
-| `GET` | `/health/ready` | Readiness check — returns 200 if PostgreSQL is reachable, otherwise 503. |
-| `GET` | `/metrics` | Prometheus metrics endpoint. |
-| `GET` | `/api/books` | List books with optional filtering and pagination. |
-| `POST` | `/api/books` | Create a book. |
-| `GET` | `/api/books/{id}` | Retrieve a specific book. |
-| `PATCH` | `/api/books/{id}` | Partially update a book. |
-| `DELETE` | `/api/books/{id}` | Delete a book. Returns 204 on success. |
-| `GET` | `/api/docs` | Swagger UI documentation. |
+| GET | `/health/alive` | Liveness check |
+| GET | `/health/ready` | Readiness check |
+| GET | `/metrics` | Prometheus metrics |
+| GET | `/api/books` | List books |
+| POST | `/api/books` | Create a book |
+| GET | `/api/books/{id}` | Retrieve a book |
+| PATCH | `/api/books/{id}` | Update a book |
+| DELETE | `/api/books/{id}` | Delete a book |
+| GET | `/api/docs` | Swagger UI |
 
 ### Books API Query Parameters
 
 `GET /api/books` supports:
 
-- `status` — filter books by status.
-- `q` — search books.
-- `limit` — maximum number of results.
-- `offset` — pagination offset.
+| Parameter | Description |
+|---|---|
+| `status` | Filter by reading status. |
+| `q` | Search by title or author. |
+| `limit` | Maximum number of results. |
+| `offset` | Pagination offset. |
 
-The frontend uses relative URLs (`/api/...` and `/health/...`).
+## Configuration
 
-Nginx inside the frontend container reverse-proxies these requests to the backend.
+Application configuration is managed through environment variables.
 
----
+A template is provided in `.env.example`.
 
-## Running with Docker Compose
-
-### Prerequisites
-
-Make sure the following tools are installed:
-
-- Docker Engine
-- Docker Compose plugin
-- Git
-
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/KuroHakke003/shelf-devops.git
-cd shelf-devops
-```
-
-### 2. Configure Environment Variables
-
-Create your local environment file:
+Create your local configuration:
 
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env` and configure the required values.
+Available variables:
 
-**Important:** Never commit `.env` or expose application secrets in the repository.
+| Variable | Purpose |
+|---|---|
+| `POSTGRES_USER` | PostgreSQL username |
+| `POSTGRES_PASSWORD` | PostgreSQL password |
+| `POSTGRES_DB` | Database name |
+| `POSTGRES_PORT` | Host PostgreSQL port |
+| `DATABASE_URL` | Backend database connection string |
+| `BACKEND_PORT` | Host backend port |
+| `FRONTEND_PORT` | Host frontend port |
+
+Never commit `.env` or expose application secrets in the repository.
+
+## Running Locally
+
+### Prerequisites
+
+- Git
+- Docker Engine
+- Docker Compose plugin
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/KuroHakke003/shelf-devops.git
+
+cd shelf-devops
+```
+
+### 2. Configure Environment Variables
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` and configure the required database credentials.
 
 ### 3. Start the Application
 
-Build the images and start all services in the background:
+The Compose configuration uses prebuilt images from GHCR.
+
+Pull the images and start the application:
 
 ```bash
-docker compose up --build -d
+docker compose pull
+
+docker compose up -d
 ```
 
-### 4. Check Service Status
+If the GHCR packages are private, authenticate with GHCR before pulling the images.
+
+### 4. Verify the Services
 
 ```bash
 docker compose ps
 ```
 
-### 5. Inspect Logs
+Inspect application logs:
 
 ```bash
 docker compose logs -f
 ```
 
-### 6. Access the Application
+### 5. Access the Application
 
 | Service | URL |
 |---|---|
-| Frontend | `http://localhost:3000` (or configured host port) |
-| Backend directly | `http://localhost:8000` (if exposed) |
-| API documentation | `http://localhost:8000/api/docs` (if backend is exposed) |
+| Frontend | http://localhost:3000 |
+| Backend | http://localhost:8000 |
+| API Documentation | http://localhost:8000/api/docs |
+| Liveness | http://localhost:3000/health/alive |
+| Readiness | http://localhost:3000/health/ready |
 
-The frontend's Nginx listens on port 80 inside its container. The host port is configured through Docker Compose environment settings.
+Host ports can be changed through environment variables.
 
----
+### Stop the Application
 
-## Application Behaviour
+```bash
+docker compose down
+```
 
-### Health Checks
+To remove the database volume as well:
 
-The backend is designed to start even when PostgreSQL is temporarily unavailable.
+```bash
+docker compose down -v
+```
 
-- `/health/alive` returns HTTP 200 while the application process is running.
-- `/health/ready` returns HTTP 503 until PostgreSQL becomes reachable.
-- Once PostgreSQL is available, readiness returns HTTP 200.
+**Warning:** Removing the volume permanently deletes the stored PostgreSQL data.
 
-This separates application liveness from dependency availability.
+## Docker Configuration
 
-### Database Initialization
+The application uses three separate containers:
 
-Database tables are currently created using SQLAlchemy's `create_all` during application startup / the first successful database initialization.
+- `shelf-frontend`
+- `shelf-backend`
+- `shelf-db`
 
-This operation is idempotent for existing tables.
+### Container Improvements
 
-**Future improvement:** Introduce Alembic for proper database schema migrations.
+- Multi-stage frontend Docker build.
+- Python slim backend image.
+- Non-root backend execution.
+- Restricted backend image contents.
+- Docker health checks.
+- Restart policies.
+- Persistent PostgreSQL named volume.
+- Internal service communication.
+- Environment-based configuration.
+- Dedicated `.dockerignore` files.
 
----
+Docker Compose uses health-based service dependencies:
 
-## Continuous Integration (CI)
+- Backend waits for PostgreSQL to become healthy.
+- Frontend waits for the backend to become healthy.
 
-**Workflow:** `.github/workflows/ci.yml`
+## Testing
 
-GitHub Actions runs the CI pipeline on every push and pull request targeting `main`.
+Backend tests are implemented using pytest and FastAPI TestClient.
 
-### Pipeline Jobs
+### Backend Test Coverage
 
-| Job | Steps |
+- Liveness endpoint behavior.
+- Readiness endpoint behavior.
+- Database dependency failure simulation.
+- Book creation and retrieval.
+- Input validation.
+- Book filtering and searching.
+- Book updates and deletion.
+- HTTP response codes.
+
+Backend tests currently use an in-memory SQLite database.
+
+The tests do not currently perform integration testing against a real PostgreSQL instance.
+
+### Frontend Validation
+
+The frontend pipeline validates:
+
+- TypeScript types.
+- Production build.
+
+## CI/CD Pipeline
+
+The CI/CD pipeline is implemented in:
+
+`.github/workflows/cd.yml`
+
+GitHub Actions triggers the workflow on:
+
+- Pushes to `main`.
+- Pull requests targeting `main`.
+
+Image publishing, signing, and deployment are restricted to pushes to `main`.
+
+### Pipeline Overview
+
+```text
+             Push / Pull Request
+                      |
+                      v
+               +------+------+
+               |             |
+               v             v
+          Backend CI    Frontend CI
+          pytest        Typecheck
+                        Build
+               |             |
+               +------+------+
+                      |
+                Push to main?
+                      |
+                      v
+               Build & Push
+                   GHCR
+                      |
+                      v
+                 Smoke Test
+                      |
+                      v
+                Cosign Signing
+                      |
+                      v
+             Tailscale Connection
+                      |
+                      v
+                 SSH Deploy
+                      |
+                      v
+             Docker Compose Pull
+                      |
+                      v
+              Updated Application
+```
+
+### Pipeline Stages
+
+| Stage | Responsibilities |
 |---|---|
-| Backend | Python 3.12 → Install dependencies → Run pytest |
-| Frontend | Node.js 20 → Install dependencies → TypeScript typecheck → Production build |
+| Backend CI | Python 3.12, dependency installation, pytest. |
+| Frontend CI | Node.js 20, dependency installation, TypeScript typecheck, production build. |
+| Build and Push | Build and publish frontend and backend images to GHCR. |
+| Smoke Test | Start image containers and verify backend liveness and frontend availability. |
+| Image Signing | Sign published images using Cosign and their immutable digests. |
+| Deployment | Connect to the Ubuntu VM through Tailscale and SSH, pull SHA-tagged images, and update Docker Compose services. |
 
-### Testing Environment
+### Container Image Tagging
 
-- Backend tests run against in-memory SQLite.
-- No external PostgreSQL instance is required for the current CI test suite.
-- Frontend typechecking and production builds are validated independently.
+Each successful main-branch build publishes two tags for each application image:
 
----
+- `latest`
+- Git commit SHA
 
-## Project Roadmap
+Deployment uses the commit SHA rather than the mutable `latest` tag.
+
+This provides traceability between application source code and deployed container images.
+
+### Image Signing
+
+Cosign is used to sign the published images by digest.
+
+This establishes a verifiable image signature for the artifacts produced by the pipeline.
+
+### Deployment
+
+Deployment is performed automatically after successful CI, image publishing, smoke testing, and signing.
+
+The GitHub Actions runner:
+
+1. Connects to the private network through Tailscale.
+2. Establishes SSH access to the Ubuntu VM.
+3. Authenticates with GHCR.
+4. Selects images tagged with the current Git commit SHA.
+5. Pulls the updated frontend and backend images.
+6. Runs Docker Compose to update the application.
+
+Deployment requires the target VM to have Docker, Docker Compose, the application Compose configuration, and its environment configuration already prepared.
+
+The deployment workflow currently does not implement automatic rollback.
+
+## Security Considerations
+
+Current security-related implementation includes:
+
+- Environment-based secret configuration.
+- Non-root backend container execution.
+- Restricted backend image contents.
+- Dedicated Docker ignore rules.
+- Container health checks.
+- Private deployment connectivity through Tailscale.
+- SSH-based remote deployment.
+- Immutable image tags.
+- Cosign image signing.
+
+Further improvements include SSH host fingerprint verification, deployment hardening, least-privilege permissions, and automated rollback procedures.
+
+## Project Status
 
 ### Completed
 
-- [x] Application layer (FastAPI + React + PostgreSQL).
-- [x] Health checks (liveness and readiness).
+- [x] React frontend and FastAPI backend.
+- [x] PostgreSQL integration.
+- [x] REST API implementation.
+- [x] Liveness and readiness endpoints.
 - [x] Prometheus metrics endpoint.
 - [x] Backend Dockerfile.
 - [x] Multi-stage frontend Dockerfile.
-- [x] Docker Compose stack (database, backend, frontend).
-- [x] Non-root containers.
-- [x] Container healthchecks.
-- [x] `.dockerignore` configuration.
+- [x] Docker Compose configuration.
+- [x] Persistent PostgreSQL storage.
+- [x] Container health checks.
+- [x] Non-root backend execution.
 - [x] Environment-based configuration.
-- [x] GitHub Actions CI (backend tests and frontend build).
-- [x] Private remote access to the development VM through Tailscale.
-- [x] Progress and learning logs.
+- [x] Nginx reverse proxy.
+- [x] Backend automated tests.
+- [x] GitHub Actions CI.
+- [x] Automated Docker image builds.
+- [x] GHCR publishing.
+- [x] Immutable Git SHA image tags.
+- [x] Container smoke testing.
+- [x] Cosign image signing.
+- [x] Tailscale-based deployment connectivity.
+- [x] Automated SSH deployment.
+- [x] Successful CI/CD execution.
+- [x] Development progress documentation.
 
-### In Progress / Next Steps
+### Planned
 
-- [ ] Build and publish Docker images to GHCR (`latest` and commit SHA tags).
-- [ ] Implement continuous deployment to the Ubuntu VM.
-- [ ] Prepare Kubernetes (K3s) manifests.
-- [ ] Create a Helm chart.
-- [ ] Deploy and configure Prometheus and Grafana.
-- [ ] Configure monitoring and alerting.
-- [ ] Implement additional security hardening and operational practices.
-
----
+- [ ] Automated deployment rollback.
+- [ ] SSH host fingerprint verification.
+- [ ] PostgreSQL integration tests.
+- [ ] Database migrations using Alembic.
+- [ ] Deployment and infrastructure security hardening.
+- [ ] PostgreSQL backup and restore automation.
+- [ ] Kubernetes deployment using K3s.
+- [ ] Helm chart development.
+- [ ] Kubernetes networking and resource management.
+- [ ] Prometheus deployment.
+- [ ] Grafana dashboards.
+- [ ] Alerting configuration.
+- [ ] IaC
 
 ## Project Goals
 
 Shelf is primarily a hands-on DevOps learning and portfolio project.
 
-The main focus is to gain practical experience with:
+The main objectives are to gain practical experience with:
 
-- Containerization and container orchestration.
-- CI/CD automation.
-- Infrastructure deployment and configuration.
 - Linux server administration.
-- Network security and private remote access.
+- Containerization and Docker.
+- Docker Compose orchestration.
+- CI/CD automation.
+- Container registries and image management.
+- Image signing and supply-chain security.
+- Continuous deployment.
+- Deployment reliability and rollback strategies.
+- Infrastructure security and networking.
 - Monitoring, metrics, and alerting.
-- Application reliability and health checks.
+- Database operations and backup strategies.
 - Kubernetes and Helm.
-- Operational documentation and engineering decision-making.
+- Infrastructure documentation and operational practices.
 
-The application provides a realistic workload for practicing infrastructure and deployment workflows.
+The application provides a realistic workload for practicing infrastructure engineering and deployment workflows.
 
-**Shelf is a learning and portfolio environment. It is not intended to be represented as a fully production-ready system.**
+**Project maturity:** Shelf is an actively developed learning and portfolio project. It is not represented as a fully production-ready system.
+
+## Documentation
+
+Development progress and implementation notes are maintained in:
+
+[`docs/progress-log/`](docs/progress-log/)
