@@ -63,6 +63,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Verify image signatures
+        run: |
+          cosign verify \
+            --certificate-identity-regexp "https://github.com/KuroHakke003/shelf-devops/.*" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            ${{ env.BACKEND_IMAGE }}
+
+          cosign verify \
+            --certificate-identity-regexp "https://github.com/KuroHakke003/shelf-devops/.*" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            ${{ env.FRONTEND_IMAGE }}
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
