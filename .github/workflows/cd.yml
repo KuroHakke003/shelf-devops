@@ -90,10 +90,12 @@ jobs:
             ghcr.io/kurohakke003/shelf-frontend:latest
             ghcr.io/kurohakke003/shelf-frontend:${{ github.sha }}
 
+
   smoke-test:
     needs: [build-and-push]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+
     steps:
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -107,24 +109,105 @@ jobs:
           BACKEND_IMAGE: ghcr.io/kurohakke003/shelf-backend@${{ needs.build-and-push.outputs.backend_digest }}
           FRONTEND_IMAGE: ghcr.io/kurohakke003/shelf-frontend@${{ needs.build-and-push.outputs.frontend_digest }}
         run: |
+          set -euo pipefail
+
           docker pull "$BACKEND_IMAGE"
           docker pull "$FRONTEND_IMAGE"
 
           docker network create shelf-smoke-net
-          trap 'docker rm -f shelf-smoke-api shelf-smoke-web 2>/dev/null || true; docker network rm shelf-smoke-net 2>/dev/null || true' EXIT
 
-          docker run -d --name shelf-smoke-api --network shelf-smoke-net --network-alias backend "$BACKEND_IMAGE"
-          docker run -d --name shelf-smoke-web --network shelf-smoke-net "$FRONTEND_IMAGE"
+          cleanup() {
+            echo "=== Container status ==="
+            docker ps -a
 
-          for i in $(seq 1 20); do
-            if docker exec shelf-smoke-api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/alive', timeout=2).read()"; then
+            echo "=== PostgreSQL logs ==="
+            docker logs shelf-smoke-db 2>&1 || true
+
+            echo "=== Backend logs ==="
+            docker logs shelf-smoke-api 2>&1 || true
+
+            echo "=== Frontend logs ==="
+            docker logs shelf-smoke-web 2>&1 || true
+
+            docker rm -f shelf-smoke-api shelf-smoke-web shelf-smoke-db 2>/dev/null || true
+            docker network rm shelf-smoke-net 2>/dev/null || true
+          }
+
+          trap cleanup EXIT
+
+          echo "Starting PostgreSQL..."
+
+          docker run -d \
+            --name shelf-smoke-db \
+            --network shelf-smoke-net \
+            --network-alias db \
+            -e POSTGRES_USER=readshelf \
+            -e POSTGRES_PASSWORD=smoke_test_password \
+            -e POSTGRES_DB=readshelf \
+            --health-cmd="pg_isready -U readshelf -d readshelf" \
+            --health-interval=2s \
+            --health-timeout=3s \
+            --health-retries=15 \
+            postgres:16-alpine
+
+          echo "Waiting for PostgreSQL..."
+
+          for i in $(seq 1 30); do
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' shelf-smoke-db)" = "healthy" ]; then
               break
             fi
-            sleep 1
+            sleep 2
           done
 
-          docker exec shelf-smoke-api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/alive', timeout=3).read()"
+          test "$(docker inspect -f '{{.State.Health.Status}}' shelf-smoke-db)" = "healthy"
+
+          echo "Starting backend..."
+
+          docker run -d \
+            --name shelf-smoke-api \
+            --network shelf-smoke-net \
+            --network-alias backend \
+            -e DATABASE_URL="postgresql+psycopg://readshelf:smoke_test_password@db:5432/readshelf" \
+            "$BACKEND_IMAGE"
+
+          echo "Waiting for backend..."
+
+          for i in $(seq 1 30); do
+            if ! docker inspect -f '{{.State.Running}}' shelf-smoke-api 2>/dev/null | grep -q true; then
+              echo "Backend container exited unexpectedly."
+              exit 1
+            fi
+
+            if docker exec shelf-smoke-api python -c \
+              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/alive', timeout=2).read()"; then
+              break
+            fi
+
+            sleep 2
+          done
+
+          echo "Checking backend liveness..."
+
+          docker exec shelf-smoke-api python -c \
+            "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/alive', timeout=3).read()"
+
+          echo "Checking backend readiness..."
+
+          docker exec shelf-smoke-api python -c \
+            "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).read()"
+
+          echo "Starting frontend..."
+
+          docker run -d \
+            --name shelf-smoke-web \
+            --network shelf-smoke-net \
+            "$FRONTEND_IMAGE"
+
+          echo "Checking frontend..."
+
           docker exec shelf-smoke-web wget -q -O /dev/null http://127.0.0.1:80/
+
+          echo "All smoke checks passed."
 
   sign:
     needs: [build-and-push, smoke-test]
