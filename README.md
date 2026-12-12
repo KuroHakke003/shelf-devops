@@ -23,10 +23,13 @@ The application provides a web interface for managing a personal reading list th
 - Nginx reverse proxy.
 - Persistent PostgreSQL storage.
 - Environment-based configuration.
-- Container health checks.
+- Docker health checks and health-based service dependencies.
+- Alembic database migrations.
 - GitHub Actions CI/CD.
 - GitHub Container Registry (GHCR).
+- Immutable image tags based on Git commit SHA.
 - Automated image signing with Cosign.
+- Container smoke testing with PostgreSQL.
 - Automated deployment to an Ubuntu VM.
 - Private deployment connectivity through Tailscale and SSH.
 
@@ -35,37 +38,38 @@ The application provides a web interface for managing a personal reading list th
 ### Application Architecture
 
 ```text
-                    Client / Browser
-                          |
-                          v
-                  Frontend (Nginx)
-                     Port 80
-                          |
-               +----------+----------+
-               |                     |
-           Static files         /api /health
+                     Client / Browser
+                           |
+                           v
+                   Frontend (Nginx)
+                      Port 80
+                           |
+                +----------+----------+
+                |                     |
+            Static files         /api /health
                                      |
                                      v
-                              Backend (FastAPI)
-                                  Port 8000
+                               Backend (FastAPI)
+                                   Port 8000
                                      |
                                      v
-                                PostgreSQL
-                                  Port 5432
+                                 PostgreSQL
+                                   Port 5432
                                      |
                                      v
-                              Docker Volume
-                                  pgdata
+                               Docker Volume
+                                   pgdata
 ```
 
 ### Component Responsibilities
 
-| Component | Responsibility |
-|---|---|
+| **Component** | **Responsibility** |
+| -------------- | ------------------ |
 | Frontend | React-based user interface. |
 | Nginx | Serves frontend assets and reverse-proxies API and health requests. |
 | Backend | REST API, application logic, health endpoints, and metrics. |
 | PostgreSQL | Persistent application data storage. |
+| Alembic | Database schema versioning and migrations. |
 | Docker Compose | Defines and manages application services. |
 
 The frontend communicates with the backend through relative URLs.
@@ -76,13 +80,14 @@ The frontend never accesses PostgreSQL directly.
 
 ## Technology Stack
 
-| Area | Technologies |
-|---|---|
+| **Area** | **Technologies** |
+| ----------------------- | --------------------------------- |
 | Frontend | React 18, TypeScript, Vite |
 | Backend | Python 3.12, FastAPI, Uvicorn |
 | Database | PostgreSQL 16 |
 | ORM | SQLAlchemy 2 |
 | Database Driver | psycopg 3 |
+| Database Migrations | Alembic |
 | Containers | Docker, Docker Compose |
 | Reverse Proxy | Nginx |
 | CI/CD | GitHub Actions |
@@ -101,6 +106,13 @@ shelf-devops/
 │       └── cd.yml
 │
 ├── backend/
+│   ├── alembic/
+│   │   ├── versions/
+│   │   │   └── 7b1e00a5707c_initial_books_table.py
+│   │   ├── env.py
+│   │   ├── README
+│   │   └── script.py.mako
+│   │
 │   ├── app/
 │   │   ├── routers/
 │   │   │   ├── __init__.py
@@ -119,8 +131,9 @@ shelf-devops/
 │   │   ├── test_books.py
 │   │   └── test_health.py
 │   │
-│   ├── .dockerignore
 │   ├── Dockerfile
+│   ├── entrypoint.sh
+│   ├── alembic.ini
 │   ├── pytest.ini
 │   ├── requirements.txt
 │   └── requirements-dev.txt
@@ -137,7 +150,6 @@ shelf-devops/
 │   │   ├── styles.css
 │   │   └── types.ts
 │   │
-│   ├── .dockerignore
 │   ├── Dockerfile
 │   ├── index.html
 │   ├── nginx.conf
@@ -146,10 +158,15 @@ shelf-devops/
 │   └── vite.config.ts
 │
 ├── docs/
+│   ├── accidents/
+│   │   ├── database-connection-failure.md
+│   │   └── smoke-test-problem.md
+│   │
 │   └── progress-log/
 │       ├── 2026-12-03.md
 │       ├── 2026-12-04.md
-│       └── 2026-12-06.md
+│       ├── 2026-12-06.md
+│       └── 2026-12-12.md
 │
 ├── .env.example
 ├── .gitignore
@@ -178,14 +195,30 @@ Shelf currently supports:
 
 The backend exposes two separate health endpoints:
 
-| Endpoint | Purpose |
-|---|---|
+| **Endpoint** | **Purpose** |
+| --------------- | ----------------------------------------------------- |
 | `/health/alive` | Checks whether the application process is running. |
 | `/health/ready` | Checks whether the application can access PostgreSQL. |
 
 Liveness does not depend on database availability.
 
 Readiness returns HTTP 503 when PostgreSQL is unavailable and HTTP 200 when the application is ready to serve requests.
+
+Docker health checks use these endpoints to monitor container health.
+
+### Database Migrations
+
+Database schema changes are managed through Alembic.
+
+The backend container uses an entrypoint script that executes:
+
+```bash
+alembic upgrade head
+```
+
+before starting Uvicorn.
+
+This ensures that pending database migrations are applied before the application begins serving requests.
 
 ### Metrics
 
@@ -199,8 +232,8 @@ A complete Prometheus and Grafana monitoring stack is planned for a future infra
 
 ## API Reference
 
-| Method | Endpoint | Description |
-|---|---|---|
+| **Method** | **Endpoint** | **Description** |
+| ---------- | ----------------- | ------------------ |
 | GET | `/health/alive` | Liveness check |
 | GET | `/health/ready` | Readiness check |
 | GET | `/metrics` | Prometheus metrics |
@@ -215,8 +248,8 @@ A complete Prometheus and Grafana monitoring stack is planned for a future infra
 
 `GET /api/books` supports:
 
-| Parameter | Description |
-|---|---|
+| **Parameter** | **Description** |
+| ------------- | -------------------------- |
 | `status` | Filter by reading status. |
 | `q` | Search by title or author. |
 | `limit` | Maximum number of results. |
@@ -236,8 +269,8 @@ cp .env.example .env
 
 Available variables:
 
-| Variable | Purpose |
-|---|---|
+| **Variable** | **Purpose** |
+| ------------------- | ---------------------------------- |
 | `POSTGRES_USER` | PostgreSQL username |
 | `POSTGRES_PASSWORD` | PostgreSQL password |
 | `POSTGRES_DB` | Database name |
@@ -245,6 +278,12 @@ Available variables:
 | `DATABASE_URL` | Backend database connection string |
 | `BACKEND_PORT` | Host backend port |
 | `FRONTEND_PORT` | Host frontend port |
+
+The backend can use a complete `DATABASE_URL` or individual PostgreSQL configuration values.
+
+For Docker Compose deployments, the database hostname must resolve to the PostgreSQL service name (`db`) rather than `localhost`.
+
+Host shell environment variables can override values loaded from `.env` during Compose interpolation. Use `docker compose config` to inspect the resolved configuration when troubleshooting environment-related issues.
 
 Never commit `.env` or expose application secrets in the repository.
 
@@ -270,7 +309,7 @@ cd shelf-devops
 cp .env.example .env
 ```
 
-Edit `.env` and configure the required database credentials.
+Edit `.env` and configure the required database credentials and connection string.
 
 ### 3. Start the Application
 
@@ -284,7 +323,7 @@ docker compose pull
 docker compose up -d
 ```
 
-If the GHCR packages are private, authenticate with GHCR before pulling the images.
+If the GHCR packages are private, authenticate with GHCR before pulling them.
 
 ### 4. Verify the Services
 
@@ -300,8 +339,8 @@ docker compose logs -f
 
 ### 5. Access the Application
 
-| Service | URL |
-|---|---|
+| **Service** | **URL** |
+| ----------------- | ------------------------------------------------------------------------ |
 | Frontend | http://localhost:3000 |
 | Backend | http://localhost:8000 |
 | API Documentation | http://localhost:8000/api/docs |
@@ -344,6 +383,7 @@ The application uses three separate containers:
 - Internal service communication.
 - Environment-based configuration.
 - Dedicated `.dockerignore` files.
+- Alembic migrations executed during backend startup.
 
 Docker Compose uses health-based service dependencies:
 
@@ -367,7 +407,7 @@ Backend tests are implemented using pytest and FastAPI TestClient.
 
 Backend tests currently use an in-memory SQLite database.
 
-The tests do not currently perform integration testing against a real PostgreSQL instance.
+The automated backend tests do not currently perform integration testing against a real PostgreSQL instance.
 
 ### Frontend Validation
 
@@ -375,6 +415,24 @@ The frontend pipeline validates:
 
 - TypeScript types.
 - Production build.
+
+### Container Smoke Testing
+
+The CI pipeline performs runtime checks against the built Docker images.
+
+The smoke-test environment starts a temporary PostgreSQL 16 container and then:
+
+- Waits for PostgreSQL to become healthy.
+- Starts the backend with an explicit `DATABASE_URL`.
+- Allows the backend entrypoint to run Alembic migrations.
+- Checks `/health/alive`.
+- Checks `/health/ready`.
+- Starts the frontend and checks its HTTP response.
+- Collects container status and logs during cleanup.
+
+This verifies that the built backend and frontend images can start in a Docker environment with PostgreSQL available.
+
+The smoke test is separate from the pytest suite and does not replace dedicated PostgreSQL integration tests.
 
 ## CI/CD Pipeline
 
@@ -412,6 +470,7 @@ Image publishing, signing, and deployment are restricted to pushes to `main`.
                       |
                       v
                  Smoke Test
+              PostgreSQL + Images
                       |
                       v
                 Cosign Signing
@@ -431,12 +490,12 @@ Image publishing, signing, and deployment are restricted to pushes to `main`.
 
 ### Pipeline Stages
 
-| Stage | Responsibilities |
-|---|---|
+| **Stage** | **Responsibilities** |
+| -------------- | --------------------------------------------------------------------------------------------------------------- |
 | Backend CI | Python 3.12, dependency installation, pytest. |
 | Frontend CI | Node.js 20, dependency installation, TypeScript typecheck, production build. |
 | Build and Push | Build and publish frontend and backend images to GHCR. |
-| Smoke Test | Start image containers and verify backend liveness and frontend availability. |
+| Smoke Test | Start PostgreSQL and the built images; verify backend liveness, readiness, and frontend availability. |
 | Image Signing | Sign published images using Cosign and their immutable digests. |
 | Deployment | Connect to the Ubuntu VM through Tailscale and SSH, pull SHA-tagged images, and update Docker Compose services. |
 
@@ -448,6 +507,8 @@ Each successful main-branch build publishes two tags for each application image:
 - Git commit SHA
 
 Deployment uses the commit SHA rather than the mutable `latest` tag.
+
+The smoke-test job uses the image digests produced by the build job, ensuring that it checks the exact artifacts built by that workflow run.
 
 This provides traceability between application source code and deployed container images.
 
@@ -488,7 +549,7 @@ Current security-related implementation includes:
 - Immutable image tags.
 - Cosign image signing.
 
-Further improvements include SSH host fingerprint verification, deployment hardening, least-privilege permissions, and automated rollback procedures.
+Further improvements include pinned SSH host fingerprint verification, deployment hardening, least-privilege permissions, and automated rollback procedures.
 
 ## Project Status
 
@@ -508,23 +569,26 @@ Further improvements include SSH host fingerprint verification, deployment harde
 - [x] Environment-based configuration.
 - [x] Nginx reverse proxy.
 - [x] Backend automated tests.
+- [x] Alembic database migrations.
+- [x] Migration execution during backend startup.
 - [x] GitHub Actions CI.
 - [x] Automated Docker image builds.
 - [x] GHCR publishing.
 - [x] Immutable Git SHA image tags.
-- [x] Container smoke testing.
+- [x] PostgreSQL-backed container smoke testing.
+- [x] Backend liveness and readiness verification in CI.
 - [x] Cosign image signing.
 - [x] Tailscale-based deployment connectivity.
 - [x] Automated SSH deployment.
 - [x] Successful CI/CD execution.
 - [x] Development progress documentation.
+- [x] Troubleshooting and incident documentation.
 
 ### Planned
 
 - [ ] Automated deployment rollback.
-- [ ] SSH host fingerprint verification.
+- [ ] Pinned SSH host fingerprint verification.
 - [ ] PostgreSQL integration tests.
-- [ ] Database migrations using Alembic.
 - [ ] Deployment and infrastructure security hardening.
 - [ ] PostgreSQL backup and restore automation.
 - [ ] Kubernetes deployment using K3s.
@@ -533,7 +597,7 @@ Further improvements include SSH host fingerprint verification, deployment harde
 - [ ] Prometheus deployment.
 - [ ] Grafana dashboards.
 - [ ] Alerting configuration.
-- [ ] IaC
+- [ ] Infrastructure as Code (IaC).
 
 ## Project Goals
 
@@ -551,7 +615,7 @@ The main objectives are to gain practical experience with:
 - Deployment reliability and rollback strategies.
 - Infrastructure security and networking.
 - Monitoring, metrics, and alerting.
-- Database operations and backup strategies.
+- Database operations, migrations, and backup strategies.
 - Kubernetes and Helm.
 - Infrastructure documentation and operational practices.
 
@@ -564,3 +628,7 @@ The application provides a realistic workload for practicing infrastructure engi
 Development progress and implementation notes are maintained in:
 
 [`docs/progress-log/`](docs/progress-log/)
+
+Troubleshooting records and documented incidents are maintained in:
+
+[`docs/accidents/`](docs/accidents/)
