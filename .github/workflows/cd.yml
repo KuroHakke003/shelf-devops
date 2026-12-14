@@ -30,6 +30,23 @@ jobs:
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r requirements-dev.txt
       - run: pytest
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://readshelf:test_password@localhost:5432/readshelf_test
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: readshelf_test
+          POSTGRES_USER: readshelf
+          POSTGRES_PASSWORD: test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U readshelf -d readshelf_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
 
   frontend:
     runs-on: ubuntu-latest
