@@ -279,9 +279,90 @@ jobs:
             "APP_DIR='${APP_DIR}' GHCR_USER='${GHCR_USER}' GHCR_TOKEN='${GHCR_TOKEN}' IMAGE_TAG='${IMAGE_TAG}' bash -s" << 'EOF'
             set -euo pipefail
             cd "$APP_DIR"
+
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+            BACKEND_CONTAINER=$(docker compose ps -q backend)
+            FRONTEND_CONTAINER=$(docker compose ps -q frontend)
+
+            if [[ -z "$BACKEND_CONTAINER" || -z "$FRONTEND_CONTAINER" ]]; then
+              echo "ERROR: Current backend or frontend container is missing."
+              exit 1
+            fi
+
+            BACKEND_PREVIOUS=$(docker inspect "$BACKEND_CONTAINER" --format '{{.Config.Image}}')
+            FRONTEND_PREVIOUS=$(docker inspect "$FRONTEND_CONTAINER" --format '{{.Config.Image}}')
+
+            if [[ -z "$BACKEND_PREVIOUS" || -z "$FRONTEND_PREVIOUS" ]]; then
+              echo "Error: Cannot determine currently deployed images."
+              exit 1
+            fi
+
+            echo "Previous backend: $BACKEND_PREVIOUS"
+            echo "Previous frontend: $FRONTEND_PREVIOUS"
+
             export BACKEND_IMAGE="ghcr.io/kurohakke003/shelf-backend:${IMAGE_TAG}"
             export FRONTEND_IMAGE="ghcr.io/kurohakke003/shelf-frontend:${IMAGE_TAG}"
+
             docker compose pull backend frontend
-            docker compose up -d --remove-orphans
+
+            wait_for_healthy() {
+              local service="$1"
+              local attempts=60
+
+              for ((i=1; i<=attempts; i++)); do
+                local container
+                container=$(docker compose ps -q "$service")
+
+                if [[ -z "$container" ]]; then
+                  echo "ERROR: $service container cannot be found."
+                  return 1
+                fi
+
+                local status
+                status=$(docker inspect "$container" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}')
+
+                if [[ "$status" == "healthy" ]]; then
+                  echo "$service is healthy."
+                  return 0
+                fi
+
+                if [[ "$status" == "unhealthy" || "$status" == "no-healthcheck" ]]; then
+                  echo "ERROR: $service status: $status"
+                  return 1
+                fi
+
+                echo "Waiting for $service... ($i/$attempts)"
+                sleep 5
+              done
+
+              echo "ERROR: $service healthcheck timed out."
+              return 1
+            }
+
+            rollback() {
+              echo "Deployment failed. Rolling back.."
+
+              export BACKEND_IMAGE="$BACKEND_PREVIOUS"
+              export FRONTEND_IMAGE="$FRONTEND_PREVIOUS"
+
+              docker compose up -d backend frontend || return 1
+
+              wait_for_healthy backend || return 1
+              wait_for_healthy frontend || return 1
+
+              echo "Rollback completed successfully."
+            }
+
+            if ! docker compose up -d --remove-orphans; then
+              rollback || echo "CRITICAL: Rollback failed"
+              exit 1
+            fi
+
+            if ! wait_for_healthy backend || ! wait_for_healthy frontend; then
+              rollback || echo "CRITICAL: Rollback failed!"
+              exit 1
+            fi
+
+            echo "Deployment successful: $IMAGE_TAG"
           EOF
