@@ -2,7 +2,7 @@
 
 A full-stack reading-list application built as the application layer of a hands-on DevOps engineering and portfolio project.
 
-Shelf provides a realistic application workload for practicing containerization, CI/CD automation, deployment, security, monitoring, and infrastructure operations.
+Shelf provides a realistic application workload for practicing containerization, CI/CD automation, deployment reliability, database operations, monitoring, and infrastructure engineering.
 
 The primary focus of this project is building, deploying, and maintaining the infrastructure around an application.
 
@@ -32,6 +32,10 @@ The application provides a web interface for managing a personal reading list th
 - Container smoke testing with PostgreSQL.
 - Automated deployment to an Ubuntu VM.
 - Private deployment connectivity through Tailscale and SSH.
+- Pinned SSH host fingerprint verification.
+- Automated deployment rollback.
+- PostgreSQL integration testing.
+- Automated PostgreSQL backup and restore.
 
 ## Architecture
 
@@ -41,30 +45,30 @@ The application provides a web interface for managing a personal reading list th
                      Client / Browser
                            |
                            v
-                   Frontend (Nginx)
-                      Port 80
+                    Frontend (Nginx)
+                       Port 80
                            |
-                +----------+----------+
-                |                     |
-            Static files         /api /health
+                 +---------+---------+
+                 |                   |
+             Static files        /api /health
                                      |
                                      v
-                               Backend (FastAPI)
-                                   Port 8000
+                                Backend (FastAPI)
+                                    Port 8000
                                      |
                                      v
-                                 PostgreSQL
-                                   Port 5432
+                                  PostgreSQL
+                                    Port 5432
                                      |
                                      v
-                               Docker Volume
-                                   pgdata
+                                Docker Volume
+                                    pgdata
 ```
 
 ### Component Responsibilities
 
-| **Component** | **Responsibility** |
-| -------------- | ------------------ |
+| Component | Responsibility |
+|---|---|
 | Frontend | React-based user interface. |
 | Nginx | Serves frontend assets and reverse-proxies API and health requests. |
 | Backend | REST API, application logic, health endpoints, and metrics. |
@@ -80,8 +84,8 @@ The frontend never accesses PostgreSQL directly.
 
 ## Technology Stack
 
-| **Area** | **Technologies** |
-| ----------------------- | --------------------------------- |
+| Area | Technologies |
+|---|---|
 | Frontend | React 18, TypeScript, Vite |
 | Backend | Python 3.12, FastAPI, Uvicorn |
 | Database | PostgreSQL 16 |
@@ -94,7 +98,10 @@ The frontend never accesses PostgreSQL directly.
 | Container Registry | GitHub Container Registry |
 | Image Signing | Cosign |
 | Deployment Connectivity | Tailscale, SSH |
+| Testing | pytest, FastAPI TestClient, PostgreSQL |
 | Metrics | Prometheus FastAPI Instrumentator |
+| Backup | PostgreSQL pg_dump, pg_restore |
+| Automation | Bash, Linux cron |
 
 ## Repository Structure
 
@@ -108,9 +115,7 @@ shelf-devops/
 ├── backend/
 │   ├── alembic/
 │   │   ├── versions/
-│   │   │   └── 7b1e00a5707c_initial_books_table.py
 │   │   ├── env.py
-│   │   ├── README
 │   │   └── script.py.mako
 │   │
 │   ├── app/
@@ -141,9 +146,6 @@ shelf-devops/
 ├── frontend/
 │   ├── src/
 │   │   ├── components/
-│   │   │   ├── ApiStatus.tsx
-│   │   │   ├── BookForm.tsx
-│   │   │   └── BookRow.tsx
 │   │   ├── api.ts
 │   │   ├── App.tsx
 │   │   ├── main.tsx
@@ -157,16 +159,23 @@ shelf-devops/
 │   ├── tsconfig.json
 │   └── vite.config.ts
 │
+├── scripts/
+│   ├── backup.sh
+│   └── restore.sh
+│
 ├── docs/
 │   ├── accidents/
 │   │   ├── database-connection-failure.md
 │   │   └── smoke-test-problem.md
 │   │
-│   └── progress-log/
-│       ├── 2026-12-03.md
-│       ├── 2026-12-04.md
-│       ├── 2026-12-06.md
-│       └── 2026-12-12.md
+│   ├── progress-log/
+│   │   ├── 2026-12-03.md
+│   │   ├── 2026-12-04.md
+│   │   ├── 2026-12-06.md
+│   │   ├── 2026-12-12.md
+│   │   └── 2026-12-15.md
+│   │
+│   └── backup-restore.md
 │
 ├── .env.example
 ├── .gitignore
@@ -195,8 +204,8 @@ Shelf currently supports:
 
 The backend exposes two separate health endpoints:
 
-| **Endpoint** | **Purpose** |
-| --------------- | ----------------------------------------------------- |
+| Endpoint | Purpose |
+|---|---|
 | `/health/alive` | Checks whether the application process is running. |
 | `/health/ready` | Checks whether the application can access PostgreSQL. |
 
@@ -228,12 +237,12 @@ The backend exposes a Prometheus-compatible endpoint:
 
 Currently exposed metrics include HTTP request counts, request duration, and in-progress requests.
 
-A complete Prometheus and Grafana monitoring stack is planned for a future infrastructure stage.
+A complete Prometheus and Grafana monitoring stack remains a planned infrastructure stage.
 
 ## API Reference
 
-| **Method** | **Endpoint** | **Description** |
-| ---------- | ----------------- | ------------------ |
+| Method | Endpoint | Description |
+|---|---|---|
 | GET | `/health/alive` | Liveness check |
 | GET | `/health/ready` | Readiness check |
 | GET | `/metrics` | Prometheus metrics |
@@ -248,8 +257,8 @@ A complete Prometheus and Grafana monitoring stack is planned for a future infra
 
 `GET /api/books` supports:
 
-| **Parameter** | **Description** |
-| ------------- | -------------------------- |
+| Parameter | Description |
+|---|---|
 | `status` | Filter by reading status. |
 | `q` | Search by title or author. |
 | `limit` | Maximum number of results. |
@@ -269,8 +278,8 @@ cp .env.example .env
 
 Available variables:
 
-| **Variable** | **Purpose** |
-| ------------------- | ---------------------------------- |
+| Variable | Purpose |
+|---|---|
 | `POSTGRES_USER` | PostgreSQL username |
 | `POSTGRES_PASSWORD` | PostgreSQL password |
 | `POSTGRES_DB` | Database name |
@@ -339,8 +348,8 @@ docker compose logs -f
 
 ### 5. Access the Application
 
-| **Service** | **URL** |
-| ----------------- | ------------------------------------------------------------------------ |
+| Service | URL |
+|---|---|
 | Frontend | http://localhost:3000 |
 | Backend | http://localhost:8000 |
 | API Documentation | http://localhost:8000/api/docs |
@@ -394,6 +403,20 @@ Docker Compose uses health-based service dependencies:
 
 Backend tests are implemented using pytest and FastAPI TestClient.
 
+### PostgreSQL Integration Testing
+
+Backend integration tests use a dedicated PostgreSQL database instead of relying exclusively on an in-memory SQLite database.
+
+A separate test database is used to avoid interfering with application data.
+
+Test configuration is provided through:
+
+```text
+TEST_DATABASE_URL
+```
+
+The integration test environment uses PostgreSQL 16.
+
 ### Backend Test Coverage
 
 - Liveness endpoint behavior.
@@ -404,10 +427,17 @@ Backend tests are implemented using pytest and FastAPI TestClient.
 - Book filtering and searching.
 - Book updates and deletion.
 - HTTP response codes.
+- PostgreSQL-backed database operations.
 
-Backend tests currently use an in-memory SQLite database.
+### Test Results
 
-The automated backend tests do not currently perform integration testing against a real PostgreSQL instance.
+The PostgreSQL integration test suite was successfully executed.
+
+```text
+8 passed
+```
+
+The test run also reported deprecation warnings from dependencies. These did not cause test failures.
 
 ### Frontend Validation
 
@@ -450,54 +480,66 @@ Image publishing, signing, and deployment are restricted to pushes to `main`.
 ### Pipeline Overview
 
 ```text
-             Push / Pull Request
+              Push / Pull Request
                       |
                       v
-               +------+------+
-               |             |
-               v             v
-          Backend CI    Frontend CI
-          pytest        Typecheck
-                        Build
-               |             |
-               +------+------+
+                +-----+-----+
+                |           |
+                v           v
+           Backend CI   Frontend CI
+           PostgreSQL   Typecheck
+           pytest       Build
+                |           |
+                +-----+-----+
                       |
-                Push to main?
-                      |
-                      v
-               Build & Push
-                   GHCR
+                 Push to main?
                       |
                       v
-                 Smoke Test
-              PostgreSQL + Images
+                Build & Push
+                    GHCR
                       |
                       v
-                Cosign Signing
+                  Smoke Test
+               PostgreSQL + Images
                       |
                       v
-             Tailscale Connection
+                 Cosign Signing
+                      |
+                      v
+              Tailscale Connection
                       |
                       v
                  SSH Deploy
                       |
                       v
-             Docker Compose Pull
+              Docker Compose Pull
                       |
                       v
-              Updated Application
+               Health Verification
+                      |
+              +-------+-------+
+              |               |
+           Success          Failure
+              |               |
+              v               v
+          Deployment      Automatic
+          Complete        Rollback
+                              |
+                              v
+                       Previous Image
 ```
 
 ### Pipeline Stages
 
-| **Stage** | **Responsibilities** |
-| -------------- | --------------------------------------------------------------------------------------------------------------- |
-| Backend CI | Python 3.12, dependency installation, pytest. |
+| Stage | Responsibilities |
+|---|---|
+| Backend CI | Python 3.12, dependency installation, PostgreSQL-backed pytest. |
 | Frontend CI | Node.js 20, dependency installation, TypeScript typecheck, production build. |
 | Build and Push | Build and publish frontend and backend images to GHCR. |
 | Smoke Test | Start PostgreSQL and the built images; verify backend liveness, readiness, and frontend availability. |
 | Image Signing | Sign published images using Cosign and their immutable digests. |
 | Deployment | Connect to the Ubuntu VM through Tailscale and SSH, pull SHA-tagged images, and update Docker Compose services. |
+| Rollback | Restore the previously deployed image when deployment health verification fails. |
 
 ### Container Image Tagging
 
@@ -526,14 +568,164 @@ The GitHub Actions runner:
 
 1. Connects to the private network through Tailscale.
 2. Establishes SSH access to the Ubuntu VM.
-3. Authenticates with GHCR.
-4. Selects images tagged with the current Git commit SHA.
-5. Pulls the updated frontend and backend images.
-6. Runs Docker Compose to update the application.
+3. Verifies the SSH host fingerprint against the pinned known-hosts configuration.
+4. Authenticates with GHCR.
+5. Selects images tagged with the current Git commit SHA.
+6. Pulls the updated frontend and backend images.
+7. Runs Docker Compose to update the application.
+8. Verifies deployment health.
+9. Initiates automatic rollback if deployment health verification fails.
+
+### Automated Deployment Rollback
+
+The deployment workflow implements automatic rollback to the previously deployed application image when a deployment fails its health verification.
+
+The rollback mechanism is designed to:
+
+- Preserve the previously deployed image reference.
+- Detect an unsuccessful deployment.
+- Restore the previous application image.
+- Recover the application without requiring a manual image selection.
+
+The implementation is part of the GitHub Actions deployment workflow.
+
+### SSH Host Verification
+
+Remote deployment uses pinned SSH host fingerprint verification.
+
+The workflow uses:
+
+- `SSH_KNOWN_HOSTS`
+- `StrictHostKeyChecking=yes`
+- SSH port 22
+- A pinned host entry for the deployment VM.
+
+This prevents the deployment runner from blindly trusting an SSH host without verifying its identity.
+
+### Deployment Requirements
 
 Deployment requires the target VM to have Docker, Docker Compose, the application Compose configuration, and its environment configuration already prepared.
 
-The deployment workflow currently does not implement automatic rollback.
+Private connectivity is provided through Tailscale.
+
+## Database Backup and Restore
+
+Shelf includes automated PostgreSQL backup and restoration scripts.
+
+The backup system is designed to provide local recovery points independently of the application's Docker containers and PostgreSQL data volume.
+
+### Backup Script
+
+Location:
+
+```text
+scripts/backup.sh
+```
+
+The script performs the following operations:
+
+1. Checks that the PostgreSQL container is running.
+2. Creates a PostgreSQL dump using `pg_dump`.
+3. Uses the custom archive format (`-Fc`).
+4. Writes the archive to a temporary file.
+5. Validates the archive using `pg_restore --list`.
+6. Checks that the backup file is not empty.
+7. Moves the validated archive to its final location.
+8. Retains the 7 most recent backup archives.
+9. Logs execution details.
+
+### Backup Storage
+
+Backups are stored outside the project repository and Docker volume:
+
+```text
+~/shelf/backups/postgres/
+```
+
+Example backup filename:
+
+```text
+shelf_YYYY-MM-DD_HHMMSS.dump
+```
+
+This separates backup archives from the application deployment and PostgreSQL persistent volume.
+
+### Retention Policy
+
+The backup script is configured to retain the **7 most recent backups**.
+
+Older backup archives are removed when a new successful backup is completed.
+
+### Automated Scheduling
+
+Daily backups are scheduled through Linux cron:
+
+```cron
+0 2 * * * /home/kuro/shelf/readshelf/scripts/backup.sh
+```
+
+- Frequency: Daily.
+- Execution time: 02:00 UTC.
+- Scheduler: Linux cron.
+- Execution logs: `backup.log`.
+
+### Restore Script
+
+Location:
+
+```text
+scripts/restore.sh
+```
+
+The restore script:
+
+- Validates the backup archive.
+- Checks whether the target database already exists.
+- Prevents restoration directly into the production database.
+- Refuses to overwrite an existing target database.
+- Creates a separate target database.
+- Restores the archive using `pg_restore`.
+- Removes the incomplete target database if restoration fails.
+
+Example:
+
+```bash
+./scripts/restore.sh \
+  ~/shelf/backups/postgres/shelf_2026-12-14_165251.dump \
+  readshelf_restore
+```
+
+### Restore Verification
+
+A restore test was successfully completed using a separate database named `readshelf_restore`.
+
+The restored database was verified to contain:
+
+- `books` table.
+- `alembic_version` table.
+- 3 restored book records.
+- Alembic revision `7b1e00a5707c`.
+
+### Backup and Restore Documentation
+
+Additional operational documentation is available in:
+
+[`docs/backup-restore.md`](docs/backup-restore.md)
+
+It describes the backup architecture, retention policy, scheduling, manual execution, and restoration procedure.
+
+### Current Limitations
+
+Backups are currently stored locally on the same host as the application.
+
+This protects against certain database-level failures but does not provide protection against complete host failure or physical storage loss.
+
+Future improvements include:
+
+- Off-site backup storage.
+- Backup encryption.
+- Backup failure notifications.
+- Periodic automated restore testing.
 
 ## Security Considerations
 
@@ -545,11 +737,20 @@ Current security-related implementation includes:
 - Dedicated Docker ignore rules.
 - Container health checks.
 - Private deployment connectivity through Tailscale.
-- SSH-based remote deployment.
+- Pinned SSH host fingerprint verification.
+- Strict SSH host key checking.
 - Immutable image tags.
 - Cosign image signing.
+- Restricted deployment permissions.
+- Protection against direct production database restoration.
 
-Further improvements include pinned SSH host fingerprint verification, deployment hardening, least-privilege permissions, and automated rollback procedures.
+Further improvements include:
+
+- Application and infrastructure least-privilege hardening.
+- More restrictive PostgreSQL permissions.
+- Deployment secret and permission review.
+- Container security scanning.
+- Network policy enforcement.
 
 ## Project Status
 
@@ -569,6 +770,7 @@ Further improvements include pinned SSH host fingerprint verification, deploymen
 - [x] Environment-based configuration.
 - [x] Nginx reverse proxy.
 - [x] Backend automated tests.
+- [x] PostgreSQL integration tests.
 - [x] Alembic database migrations.
 - [x] Migration execution during backend startup.
 - [x] GitHub Actions CI.
@@ -580,17 +782,22 @@ Further improvements include pinned SSH host fingerprint verification, deploymen
 - [x] Cosign image signing.
 - [x] Tailscale-based deployment connectivity.
 - [x] Automated SSH deployment.
-- [x] Successful CI/CD execution.
+- [x] Pinned SSH host fingerprint verification.
+- [x] Automated deployment rollback.
+- [x] PostgreSQL backup automation.
+- [x] PostgreSQL restore automation.
+- [x] Backup archive validation.
+- [x] Seven-backup retention policy configuration.
+- [x] Daily cron scheduling.
+- [x] Backup execution logging.
+- [x] Successful database restore verification.
+- [x] Backup and restore documentation.
 - [x] Development progress documentation.
 - [x] Troubleshooting and incident documentation.
+- [x] Deployment and infrastructure security hardening.
 
 ### Planned
 
-- [ ] Automated deployment rollback.
-- [ ] Pinned SSH host fingerprint verification.
-- [ ] PostgreSQL integration tests.
-- [ ] Deployment and infrastructure security hardening.
-- [ ] PostgreSQL backup and restore automation.
 - [ ] Kubernetes deployment using K3s.
 - [ ] Helm chart development.
 - [ ] Kubernetes networking and resource management.
@@ -613,10 +820,12 @@ The main objectives are to gain practical experience with:
 - Image signing and supply-chain security.
 - Continuous deployment.
 - Deployment reliability and rollback strategies.
-- Infrastructure security and networking.
-- Monitoring, metrics, and alerting.
+- SSH security and private networking.
 - Database operations, migrations, and backup strategies.
+- Integration testing with PostgreSQL.
+- Monitoring, metrics, and alerting.
 - Kubernetes and Helm.
+- Infrastructure as Code.
 - Infrastructure documentation and operational practices.
 
 The application provides a realistic workload for practicing infrastructure engineering and deployment workflows.
@@ -632,3 +841,7 @@ Development progress and implementation notes are maintained in:
 Troubleshooting records and documented incidents are maintained in:
 
 [`docs/accidents/`](docs/accidents/)
+
+Backup and restore procedures are documented in:
+
+[`docs/backup-restore.md`](docs/backup-restore.md)
