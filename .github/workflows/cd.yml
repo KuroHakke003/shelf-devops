@@ -121,6 +121,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+
       - name: Run container smoke check
         env:
           BACKEND_IMAGE: ghcr.io/kurohakke003/shelf-backend@${{ needs.build-and-push.outputs.backend_digest }}
@@ -152,6 +153,33 @@ jobs:
 
           trap cleanup EXIT
 
+          wait_for_container() {
+            local container="$1"
+            local url="$2"
+            local attempts="${3:-30}"
+
+            echo "Waiting for $container..."
+
+            for i in $(seq 1 "$attempts"); do
+              if ! docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null | grep -q true; then
+                echo "ERROR: $container is not running."
+                return 1
+              fi
+
+              if docker exec "$container" sh -c \
+                "wget -q -O /dev/null '$url'" >/dev/null 2>&1; then
+                echo "$container is responding."
+                return 0
+              fi
+
+              echo "Attempt $i/$attempts: $container is not ready."
+              sleep 2
+            done
+
+            echo "ERROR: $container did not become ready in time."
+            return 1
+          }
+
           echo "Starting PostgreSQL..."
 
           docker run -d \
@@ -170,9 +198,19 @@ jobs:
           echo "Waiting for PostgreSQL..."
 
           for i in $(seq 1 30); do
-            if [ "$(docker inspect -f '{{.State.Health.Status}}' shelf-smoke-db)" = "healthy" ]; then
+            db_status=$(docker inspect -f '{{.State.Health.Status}}' shelf-smoke-db)
+
+            if [ "$db_status" = "healthy" ]; then
+              echo "PostgreSQL is healthy."
               break
             fi
+
+            if [ "$db_status" = "unhealthy" ]; then
+              echo "ERROR: PostgreSQL became unhealthy."
+              exit 1
+            fi
+
+            echo "PostgreSQL status: $db_status ($i/30)"
             sleep 2
           done
 
@@ -187,21 +225,7 @@ jobs:
             -e DATABASE_URL="postgresql+psycopg://readshelf:smoke_test_password@db:5432/readshelf" \
             "$BACKEND_IMAGE"
 
-          echo "Waiting for backend..."
-
-          for i in $(seq 1 30); do
-            if ! docker inspect -f '{{.State.Running}}' shelf-smoke-api 2>/dev/null | grep -q true; then
-              echo "Backend container exited unexpectedly."
-              exit 1
-            fi
-
-            if docker exec shelf-smoke-api python -c \
-              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/alive', timeout=2).read()"; then
-              break
-            fi
-
-            sleep 2
-          done
+          wait_for_container shelf-smoke-api http://127.0.0.1:8000/health/alive 30
 
           echo "Checking backend liveness..."
 
@@ -220,7 +244,9 @@ jobs:
             --network shelf-smoke-net \
             "$FRONTEND_IMAGE"
 
-          echo "Checking frontend..."
+          wait_for_container shelf-smoke-web http://127.0.0.1:80/ 30
+
+          echo "Checking frontend response..."
 
           docker exec shelf-smoke-web wget -q -O /dev/null http://127.0.0.1:80/
 
