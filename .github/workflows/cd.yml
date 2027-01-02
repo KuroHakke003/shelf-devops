@@ -107,7 +107,6 @@ jobs:
             ghcr.io/kurohakke003/shelf-frontend:latest
             ghcr.io/kurohakke003/shelf-frontend:${{ github.sha }}
 
-
   smoke-test:
     needs: [build-and-push]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -121,163 +120,143 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-    - name: Run container smoke check
-      env:
-        BACKEND_IMAGE: ghcr.io/kurohakke003/shelf-backend@${{ needs.build-and-push.outputs.backend_digest }}
-        FRONTEND_IMAGE: ghcr.io/kurohakke003/shelf-frontend@${{ needs.build-and-push.outputs.frontend_digest }}
-      run: |
-        set -euo pipefail
+      - name: Run container smoke check
+        env:
+          BACKEND_IMAGE: ghcr.io/kurohakke003/shelf-backend@${{ needs.build-and-push.outputs.backend_digest }}
+          FRONTEND_IMAGE: ghcr.io/kurohakke003/shelf-frontend@${{ needs.build-and-push.outputs.frontend_digest }}
+        run: |
+          set -euo pipefail
 
-        echo "Pulling backend image..."
-        docker pull "$BACKEND_IMAGE"
+          cleanup() {
+            echo "=== Container status ==="
+            docker ps -a || true
 
-        echo "Pulling frontend image..."
-        docker pull "$FRONTEND_IMAGE"
+            echo "=== PostgreSQL logs ==="
+            docker logs shelf-smoke-db 2>&1 || true
 
-        docker network create shelf-smoke-net
+            echo "=== Backend logs ==="
+            docker logs shelf-smoke-api 2>&1 || true
 
-        cleanup() {
-          echo "=== Container status ==="
-          docker ps -a
+            echo "=== Frontend logs ==="
+            docker logs shelf-smoke-web 2>&1 || true
 
-          echo "=== PostgreSQL logs ==="
-          docker logs shelf-smoke-db 2>&1 || true
+            docker rm -f shelf-smoke-api shelf-smoke-web shelf-smoke-db 2>/dev/null || true
+            docker network rm shelf-smoke-net 2>/dev/null || true
+          }
 
-          echo "=== Backend logs ==="
-          docker logs shelf-smoke-api 2>&1 || true
+          trap cleanup EXIT
 
-          echo "=== Frontend logs ==="
-          docker logs shelf-smoke-web 2>&1 || true
+          wait_for_backend() {
+            local endpoint="$1"
 
-          docker rm -f shelf-smoke-api shelf-smoke-web shelf-smoke-db 2>/dev/null || true
-          docker network rm shelf-smoke-net 2>/dev/null || true
-        }
+            echo "Waiting for backend endpoint: ${endpoint}"
 
-        trap cleanup EXIT
+            for i in $(seq 1 30); do
+              if ! docker inspect -f '{{.State.Running}}' shelf-smoke-api 2>/dev/null | grep -q true; then
+                echo "Backend container exited unexpectedly."
+                return 1
+              fi
 
-        wait_for_backend_endpoint() {
-          local endpoint="$1"
+              if docker exec shelf-smoke-api python -c \
+                "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000${endpoint}', timeout=3).read()" \
+                >/dev/null 2>&1; then
+                echo "Backend endpoint ${endpoint} is ready."
+                return 0
+              fi
 
-          echo "Waiting for backend endpoint: $endpoint"
+              echo "Attempt ${i}/30: backend endpoint not ready yet."
+              sleep 2
+            done
+
+            echo "ERROR: backend endpoint ${endpoint} did not become ready."
+            return 1
+          }
+
+          wait_for_frontend() {
+            echo "Waiting for frontend..."
+
+            for i in $(seq 1 30); do
+              if ! docker inspect -f '{{.State.Running}}' shelf-smoke-web 2>/dev/null | grep -q true; then
+                echo "Frontend container exited unexpectedly."
+                return 1
+              fi
+
+              if docker exec shelf-smoke-web wget -q -O /dev/null http://127.0.0.1:80/ \
+                >/dev/null 2>&1; then
+                echo "Frontend is ready."
+                return 0
+              fi
+
+              echo "Attempt ${i}/30: frontend not ready yet."
+              sleep 2
+            done
+
+            echo "ERROR: frontend did not become ready."
+            return 1
+          }
+
+          echo "Pulling images..."
+          docker pull "$BACKEND_IMAGE"
+          docker pull "$FRONTEND_IMAGE"
+
+          echo "Creating Docker network..."
+          docker network create shelf-smoke-net
+
+          echo "Starting PostgreSQL..."
+          docker run -d \
+            --name shelf-smoke-db \
+            --network shelf-smoke-net \
+            --network-alias db \
+            -e POSTGRES_USER=readshelf \
+            -e POSTGRES_PASSWORD=smoke_test_password \
+            -e POSTGRES_DB=readshelf \
+            --health-cmd="pg_isready -U readshelf -d readshelf" \
+            --health-interval=2s \
+            --health-timeout=3s \
+            --health-retries=15 \
+            postgres:16-alpine
+
+          echo "Waiting for PostgreSQL..."
 
           for i in $(seq 1 30); do
-            local running
-            running=$(docker inspect -f '{{.State.Running}}' shelf-smoke-api 2>/dev/null || echo false)
+            DB_STATUS=$(docker inspect -f '{{.State.Health.Status}}' shelf-smoke-db)
 
-            if [ "$running" != "true" ]; then
-              echo "ERROR: Backend container is not running."
-              return 1
+            if [ "$DB_STATUS" = "healthy" ]; then
+              echo "PostgreSQL is healthy."
+              break
             fi
 
-            if docker exec shelf-smoke-api python -c \
-              "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000${endpoint}', timeout=3).read()" \
-              >/dev/null 2>&1; then
-              echo "Backend endpoint $endpoint is responding."
-              return 0
+            if [ "$DB_STATUS" = "unhealthy" ]; then
+              echo "ERROR: PostgreSQL became unhealthy."
+              exit 1
             fi
 
-            echo "Attempt $i/30: backend endpoint not ready."
+            echo "Attempt ${i}/30: PostgreSQL status is ${DB_STATUS}."
             sleep 2
           done
 
-          echo "ERROR: Backend endpoint $endpoint did not become ready."
-          return 1
-        }
+          test "$(docker inspect -f '{{.State.Health.Status}}' shelf-smoke-db)" = "healthy"
 
-        wait_for_frontend() {
-          echo "Waiting for frontend..."
+          echo "Starting backend..."
+          docker run -d \
+            --name shelf-smoke-api \
+            --network shelf-smoke-net \
+            --network-alias backend \
+            -e DATABASE_URL="postgresql+psycopg://readshelf:smoke_test_password@db:5432/readshelf" \
+            "$BACKEND_IMAGE"
 
-          for i in $(seq 1 30); do
-            local running
-            running=$(docker inspect -f '{{.State.Running}}' shelf-smoke-web 2>/dev/null || echo false)
+          wait_for_backend "/health/alive"
+          wait_for_backend "/health/ready"
 
-            if [ "$running" != "true" ]; then
-              echo "ERROR: Frontend container is not running."
-              return 1
-            fi
+          echo "Starting frontend..."
+          docker run -d \
+            --name shelf-smoke-web \
+            --network shelf-smoke-net \
+            "$FRONTEND_IMAGE"
 
-            if docker exec shelf-smoke-web wget -q -O /dev/null http://127.0.0.1:80/ \
-              >/dev/null 2>&1; then
-              echo "Frontend is responding."
-              return 0
-            fi
+          wait_for_frontend
 
-            echo "Attempt $i/30: frontend not ready."
-            sleep 2
-          done
-
-          echo "ERROR: Frontend did not become ready."
-          return 1
-        }
-
-        echo "Starting PostgreSQL..."
-
-        docker run -d \
-          --name shelf-smoke-db \
-          --network shelf-smoke-net \
-          --network-alias db \
-          -e POSTGRES_USER=readshelf \
-          -e POSTGRES_PASSWORD=smoke_test_password \
-          -e POSTGRES_DB=readshelf \
-          --health-cmd="pg_isready -U readshelf -d readshelf" \
-          --health-interval=2s \
-          --health-timeout=3s \
-          --health-retries=15 \
-          postgres:16-alpine
-
-        echo "Waiting for PostgreSQL..."
-
-        postgres_ready=false
-
-        for i in $(seq 1 30); do
-          status=$(docker inspect -f '{{.State.Health.Status}}' shelf-smoke-db)
-
-          echo "PostgreSQL status: $status ($i/30)"
-
-          if [ "$status" = "healthy" ]; then
-            postgres_ready=true
-            break
-          fi
-
-          if [ "$status" = "unhealthy" ]; then
-            echo "ERROR: PostgreSQL became unhealthy."
-            exit 1
-          fi
-
-          sleep 2
-        done
-
-        if [ "$postgres_ready" != "true" ]; then
-          echo "ERROR: PostgreSQL did not become healthy in time."
-          exit 1
-        fi
-
-        echo "PostgreSQL is healthy."
-
-        echo "Starting backend..."
-
-        docker run -d \
-          --name shelf-smoke-api \
-          --network shelf-smoke-net \
-          --network-alias backend \
-          -e DATABASE_URL="postgresql+psycopg://readshelf:smoke_test_password@db:5432/readshelf" \
-          "$BACKEND_IMAGE"
-
-        wait_for_backend_endpoint "/health/alive"
-        wait_for_backend_endpoint "/health/ready"
-
-        echo "Backend smoke checks passed."
-
-        echo "Starting frontend..."
-
-        docker run -d \
-          --name shelf-smoke-web \
-          --network shelf-smoke-net \
-          "$FRONTEND_IMAGE"
-
-        wait_for_frontend
-
-        echo "All smoke checks passed."
+          echo "All smoke checks passed."
 
   sign:
     needs: [build-and-push, smoke-test]
