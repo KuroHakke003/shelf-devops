@@ -2,7 +2,7 @@
 
 A full-stack reading-list application built as the application layer of a hands-on DevOps engineering and portfolio project.
 
-Shelf provides a realistic application workload for practicing containerization, CI/CD automation, deployment reliability, database operations, monitoring, and infrastructure engineering.
+Shelf provides a realistic application workload for practicing containerization, CI/CD automation, Kubernetes orchestration, deployment reliability, database operations, monitoring, and infrastructure engineering.
 
 The primary focus of this project is building, deploying, and maintaining the infrastructure around an application.
 
@@ -18,13 +18,28 @@ The application provides a web interface for managing a personal reading list th
 
 ### Current Environment
 
-- Docker Engine and Docker Compose.
+The project currently supports two deployment environments:
+
+**Docker Compose**
 - Three independent application containers.
 - Nginx reverse proxy.
 - Persistent PostgreSQL storage.
 - Environment-based configuration.
 - Docker health checks and health-based service dependencies.
-- Alembic database migrations.
+- Automated deployment through GitHub Actions.
+
+**Kubernetes (K3s)**
+- Single-node K3s cluster.
+- Kubernetes Deployments and Services.
+- PostgreSQL StatefulSet.
+- PersistentVolumeClaim using local-path storage.
+- ConfigMap and Secret configuration.
+- Traefik Ingress Controller.
+- Application access through `shelf.local`.
+- Kubernetes health probes and resource requests/limits.
+- PostgreSQL data migrated from Docker Compose and verified after cutover.
+
+**CI/CD and Security**
 - GitHub Actions CI/CD.
 - GitHub Container Registry (GHCR).
 - Immutable image tags based on Git commit SHA.
@@ -33,36 +48,80 @@ The application provides a web interface for managing a personal reading list th
 - Automated deployment to an Ubuntu VM.
 - Private deployment connectivity through Tailscale and SSH.
 - Pinned SSH host fingerprint verification.
-- Automated deployment rollback.
+- Automated Docker Compose deployment rollback.
+
+**Database Operations**
+- Alembic database migrations.
 - PostgreSQL integration testing.
-- Automated PostgreSQL backup and restore.
+- Automated PostgreSQL backup and restore scripts for Docker Compose.
+- Backup archive validation and retention.
+- Successful PostgreSQL migration from Docker Compose to K3s.
 
 ## Architecture
 
 ### Application Architecture
 
+The application uses the same frontend, backend, and PostgreSQL components in both deployment environments.
+
+**Docker Compose architecture**
+
 ```text
-                     Client / Browser
+                    Client / Browser
                            |
                            v
                     Frontend (Nginx)
                        Port 80
                            |
-                 +---------+---------+
-                 |                   |
-             Static files        /api /health
-                                     |
-                                     v
-                                Backend (FastAPI)
-                                    Port 8000
-                                     |
-                                     v
-                                  PostgreSQL
-                                    Port 5432
-                                     |
-                                     v
-                                Docker Volume
-                                    pgdata
+                    /api and /health
+                           |
+                           v
+                    Backend (FastAPI)
+                       Port 8000
+                           |
+                           v
+                      PostgreSQL
+                       Port 5432
+                           |
+                           v
+                     Docker Volume
+                         pgdata
+```
+
+**Kubernetes architecture**
+
+```text
+                    Client / Browser
+                           |
+                           v
+                     Traefik Ingress
+                           |
+                       shelf.local
+                           |
+                           v
+                    Frontend Service
+                           |
+                           v
+                    Frontend Pod
+                      (Nginx)
+                           |
+                     /api and /health
+                           |
+                           v
+                    Backend Service
+                           |
+                           v
+                    Backend Pod
+                      (FastAPI)
+                           |
+                           v
+                    PostgreSQL Service
+                           |
+                           v
+                 PostgreSQL StatefulSet
+                           |
+                           v
+                    PersistentVolume
+                      (local-path)
 ```
 
 ### Component Responsibilities
@@ -74,11 +133,17 @@ The application provides a web interface for managing a personal reading list th
 | Backend | REST API, application logic, health endpoints, and metrics. |
 | PostgreSQL | Persistent application data storage. |
 | Alembic | Database schema versioning and migrations. |
-| Docker Compose | Defines and manages application services. |
+| Docker Compose | Local container orchestration. |
+| Kubernetes | Application and database orchestration in K3s. |
+| StatefulSet | Manages the PostgreSQL workload. |
+| PersistentVolumeClaim | Provides persistent database storage. |
+| Traefik | Kubernetes ingress controller and HTTP routing. |
+| ConfigMap | Stores non-sensitive application configuration. |
+| Secret | Stores database credentials and connection information. |
 
 The frontend communicates with the backend through relative URLs.
 
-Nginx forwards `/api/` and `/health/` requests to the backend over the internal Docker network.
+Nginx forwards `/api/` and `/health/` requests to the backend over the internal service network.
 
 The frontend never accesses PostgreSQL directly.
 
@@ -93,7 +158,9 @@ The frontend never accesses PostgreSQL directly.
 | Database Driver | psycopg 3 |
 | Database Migrations | Alembic |
 | Containers | Docker, Docker Compose |
+| Container Orchestration | Kubernetes, K3s |
 | Reverse Proxy | Nginx |
+| Ingress Controller | Traefik |
 | CI/CD | GitHub Actions |
 | Container Registry | GitHub Container Registry |
 | Image Signing | Cosign |
@@ -120,10 +187,8 @@ shelf-devops/
 │   │
 │   ├── app/
 │   │   ├── routers/
-│   │   │   ├── __init__.py
 │   │   │   ├── books.py
 │   │   │   └── health.py
-│   │   ├── __init__.py
 │   │   ├── config.py
 │   │   ├── database.py
 │   │   ├── main.py
@@ -131,7 +196,6 @@ shelf-devops/
 │   │   └── schemas.py
 │   │
 │   ├── tests/
-│   │   ├── __init__.py
 │   │   ├── conftest.py
 │   │   ├── test_books.py
 │   │   └── test_health.py
@@ -159,6 +223,28 @@ shelf-devops/
 │   ├── tsconfig.json
 │   └── vite.config.ts
 │
+├── k8s/
+│   ├── backend/
+│   │   ├── backend-deployment.yaml
+│   │   └── backend-service.yaml
+│   │
+│   ├── config/
+│   │   └── database-config.yaml
+│   │
+│   ├── database/
+│   │   ├── postgres-pvc.yaml
+│   │   ├── postgres-service.yaml
+│   │   └── postgres-statefulset.yaml
+│   │
+│   ├── frontend/
+│   │   ├── frontend-deployment.yaml
+│   │   └── frontend-service.yaml
+│   │
+│   ├── ingress/
+│   │
+│   ├── ingress.yaml
+│   └── namespace.yaml
+│
 ├── scripts/
 │   ├── backup.sh
 │   └── restore.sh
@@ -169,11 +255,6 @@ shelf-devops/
 │   │   └── smoke-test-problem.md
 │   │
 │   ├── progress-log/
-│   │   ├── 2026-12-03.md
-│   │   ├── 2026-12-04.md
-│   │   ├── 2026-12-06.md
-│   │   ├── 2026-12-12.md
-│   │   └── 2026-12-15.md
 │   │
 │   └── backup-restore.md
 │
@@ -213,7 +294,7 @@ Liveness does not depend on database availability.
 
 Readiness returns HTTP 503 when PostgreSQL is unavailable and HTTP 200 when the application is ready to serve requests.
 
-Docker health checks use these endpoints to monitor container health.
+These endpoints are used by Docker health checks and Kubernetes probes.
 
 ### Database Migrations
 
@@ -292,6 +373,10 @@ The backend can use a complete `DATABASE_URL` or individual PostgreSQL configura
 
 For Docker Compose deployments, the database hostname must resolve to the PostgreSQL service name (`db`) rather than `localhost`.
 
+For Kubernetes deployments, the backend uses the PostgreSQL Service hostname (`postgres`) within the `shelf` namespace.
+
+Kubernetes credentials and connection information are provided through a Secret named `shelf-secrets`. The Secret is created separately and is not stored in the repository.
+
 Host shell environment variables can override values loaded from `.env` during Compose interpolation. Use `docker compose config` to inspect the resolved configuration when troubleshooting environment-related issues.
 
 Never commit `.env` or expose application secrets in the repository.
@@ -350,11 +435,11 @@ docker compose logs -f
 
 | Service | URL |
 |---|---|
-| Frontend | http://localhost:3000 |
-| Backend | http://localhost:8000 |
-| API Documentation | http://localhost:8000/api/docs |
-| Liveness | http://localhost:3000/health/alive |
-| Readiness | http://localhost:3000/health/ready |
+| Frontend | `http://localhost:3000` |
+| Backend | `http://localhost:8000` |
+| API Documentation | `http://localhost:8000/api/docs` |
+| Liveness | `http://localhost:3000/health/alive` |
+| Readiness | `http://localhost:3000/health/ready` |
 
 Host ports can be changed through environment variables.
 
@@ -374,7 +459,7 @@ docker compose down -v
 
 ## Docker Configuration
 
-The application uses three separate containers:
+The Compose deployment uses three separate containers:
 
 - `shelf-frontend`
 - `shelf-backend`
@@ -398,6 +483,198 @@ Docker Compose uses health-based service dependencies:
 
 - Backend waits for PostgreSQL to become healthy.
 - Frontend waits for the backend to become healthy.
+
+## Kubernetes Deployment (K3s)
+
+Shelf has been deployed to a single-node K3s cluster running on Ubuntu.
+
+The Kubernetes deployment uses the same application images published to GHCR.
+
+### Cluster Environment
+
+| Component | Configuration |
+|---|---|
+| Kubernetes Distribution | K3s |
+| Cluster Type | Single-node |
+| Operating System | Ubuntu 26.04 LTS |
+| Container Runtime | containerd |
+| Ingress Controller | Traefik |
+| Storage Provisioner | local-path |
+| Application Namespace | `shelf` |
+
+### Kubernetes Resources
+
+The deployment is defined through Kubernetes YAML manifests in `k8s/`.
+
+| Resource | Name | Purpose |
+|---|---|---|
+| Namespace | `shelf` | Isolates application resources. |
+| ConfigMap | `shelf-database-config` | Non-sensitive PostgreSQL configuration. |
+| Secret | `shelf-secrets` | Database password and connection string. |
+| StatefulSet | `postgres` | Runs PostgreSQL. |
+| PersistentVolumeClaim | `postgres-data` | Requests persistent database storage. |
+| Service | `postgres` | Provides internal database networking. |
+| Deployment | `backend` | Runs the FastAPI application. |
+| Service | `backend` | Exposes the backend internally. |
+| Deployment | `frontend` | Runs the Nginx frontend. |
+| Service | `frontend` | Exposes the frontend internally. |
+| Ingress | `shelf-ingress` | Routes external HTTP traffic to the frontend. |
+
+### PostgreSQL Persistence
+
+PostgreSQL is deployed using a StatefulSet with one replica.
+
+Persistent storage is provided through a PersistentVolumeClaim:
+
+- Storage class: `local-path`.
+- Requested capacity: `5Gi`.
+- Access mode: `ReadWriteOnce`.
+
+The PostgreSQL data directory is mounted at:
+
+```text
+/var/lib/postgresql/data
+```
+
+Persistence was verified by restarting the PostgreSQL StatefulSet Pod and confirming that previously stored application data remained available.
+
+The current local-path storage configuration is intended for a single-node lab environment. It does not provide storage replication or protection against node and physical disk failure.
+
+### Application Deployments
+
+The backend and frontend run as separate Kubernetes Deployments.
+
+**Backend**
+- Image: `ghcr.io/kurohakke003/shelf-backend`
+- Container port: `8000`
+- Database connection supplied through Kubernetes Secret.
+- Readiness probe: `/health/ready`
+- Liveness probe: `/health/alive`
+- CPU and memory requests and limits configured.
+
+**Frontend**
+- Image: `ghcr.io/kurohakke003/shelf-frontend`
+- Container port: `80`
+- Nginx reverse proxy forwards API and health requests to the backend Service.
+- Readiness and liveness probes configured.
+- CPU and memory requests and limits configured.
+
+Both application images are publicly available through GHCR, so an image pull secret is not currently required.
+
+### Ingress and Application Access
+
+Traefik is used as the Kubernetes Ingress Controller.
+
+The Ingress resource routes HTTP traffic for:
+
+```text
+shelf.local
+```
+
+to the frontend Service.
+
+For the current lab environment, the hostname resolves to the Traefik address:
+
+```text
+192.168.1.13
+```
+
+Add the corresponding hostname mapping to the client machine's hosts file when accessing the application from a local network:
+
+```text
+192.168.1.13 shelf.local
+```
+
+Then open:
+
+```text
+http://shelf.local
+```
+
+The IP address is specific to the current lab environment and may differ in another cluster.
+
+### Kubernetes Verification
+
+Inspect application resources:
+
+```bash
+kubectl get all -n shelf
+```
+
+Check persistent storage:
+
+```bash
+kubectl get pvc -n shelf
+```
+
+Check Ingress:
+
+```bash
+kubectl get ingress -n shelf
+```
+
+Inspect application logs:
+
+```bash
+kubectl logs deployment/backend -n shelf
+kubectl logs deployment/frontend -n shelf
+```
+
+Check backend rollout:
+
+```bash
+kubectl rollout status deployment/backend -n shelf
+```
+
+### Database Migration from Docker Compose to K3s
+
+The existing PostgreSQL database was successfully migrated from the Docker Compose environment to the K3s deployment.
+
+The migration process included:
+
+1. Creating and validating a PostgreSQL custom-format backup using `pg_dump`.
+2. Copying the archive into the PostgreSQL Pod.
+3. Restoring the archive into a separate temporary database.
+4. Verifying the restored database schema and Alembic revision.
+5. Comparing all application records between the original and restored databases.
+6. Stopping the backend Deployment to prevent active database connections.
+7. Preserving the existing K3s database under a separate name.
+8. Promoting the restored database to `shelf_db`.
+9. Restarting the backend and verifying application functionality.
+
+The restored database contained three book records.
+
+The following data was verified against the original Compose database:
+
+- Record IDs.
+- Titles and authors.
+- Reading statuses.
+- Ratings and notes.
+- Creation and update timestamps.
+
+The Alembic revision was also verified:
+
+```text
+7b1e00a5707c
+```
+
+After the database cutover, the backend and frontend were verified to work with the migrated data.
+
+The original Compose environment was retained as an additional recovery reference.
+
+### Current Kubernetes Limitations
+
+The current K3s deployment is manually managed through Kubernetes manifests.
+
+The existing GitHub Actions workflow still performs automated Docker Compose deployment. Kubernetes deployment automation has not yet been integrated into the pipeline.
+
+Additional work is required for:
+
+- Automated Kubernetes deployments from GitHub Actions.
+- Helm chart development.
+- Kubernetes-specific backup and restore automation.
+- Off-node persistent storage and recovery.
+- Kubernetes monitoring and alerting.
 
 ## Testing
 
@@ -483,19 +760,19 @@ Image publishing, signing, and deployment are restricted to pushes to `main`.
               Push / Pull Request
                       |
                       v
-                +-----+-----+
-                |           |
-                v           v
-           Backend CI   Frontend CI
-           PostgreSQL   Typecheck
-           pytest       Build
-                |           |
-                +-----+-----+
+                 +----+----+
+                 |         |
+                 v         v
+            Backend CI  Frontend CI
+            PostgreSQL  Typecheck
+            pytest      Build
+                 |         |
+                 +----+----+
                       |
-                 Push to main?
+                  Push to main?
                       |
                       v
-                Build & Push
+                 Build & Push
                     GHCR
                       |
                       v
@@ -506,10 +783,10 @@ Image publishing, signing, and deployment are restricted to pushes to `main`.
                  Cosign Signing
                       |
                       v
-              Tailscale Connection
+               Tailscale Connection
                       |
                       v
-                 SSH Deploy
+                   SSH Deploy
                       |
                       v
               Docker Compose Pull
@@ -517,16 +794,16 @@ Image publishing, signing, and deployment are restricted to pushes to `main`.
                       v
                Health Verification
                       |
-              +-------+-------+
-              |               |
-           Success          Failure
-              |               |
-              v               v
-          Deployment      Automatic
-          Complete        Rollback
-                              |
-                              v
-                       Previous Image
+                +-----+-----+
+                |           |
+             Success      Failure
+                |           |
+                v           v
+            Deployment   Automatic
+            Complete     Rollback
+                            |
+                            v
+                      Previous Image
 ```
 
 ### Pipeline Stages
@@ -597,20 +874,22 @@ The workflow uses:
 
 - `SSH_KNOWN_HOSTS`
 - `StrictHostKeyChecking=yes`
-- SSH port 22
+- SSH port 22.
 - A pinned host entry for the deployment VM.
 
 This prevents the deployment runner from blindly trusting an SSH host without verifying its identity.
 
 ### Deployment Requirements
 
-Deployment requires the target VM to have Docker, Docker Compose, the application Compose configuration, and its environment configuration already prepared.
+The current automated deployment requires the target VM to have Docker, Docker Compose, the application Compose configuration, and its environment configuration already prepared.
 
 Private connectivity is provided through Tailscale.
 
+**Kubernetes deployment automation is a planned extension of the current pipeline.**
+
 ## Database Backup and Restore
 
-Shelf includes automated PostgreSQL backup and restoration scripts.
+Shelf includes automated PostgreSQL backup and restoration scripts for the Docker Compose environment.
 
 The backup system is designed to provide local recovery points independently of the application's Docker containers and PostgreSQL data volume.
 
@@ -716,12 +995,17 @@ It describes the backup architecture, retention policy, scheduling, manual execu
 
 ### Current Limitations
 
+The existing backup and restore scripts target the Docker Compose PostgreSQL service.
+
+The K3s database migration was completed using a validated PostgreSQL archive and manual restore operations, but automated K3s backup and restore have not yet been implemented.
+
 Backups are currently stored locally on the same host as the application.
 
 This protects against certain database-level failures but does not provide protection against complete host failure or physical storage loss.
 
 Future improvements include:
 
+- K3s-specific backup and restore automation.
 - Off-site backup storage.
 - Backup encryption.
 - Backup failure notifications.
@@ -732,6 +1016,7 @@ Future improvements include:
 Current security-related implementation includes:
 
 - Environment-based secret configuration.
+- Kubernetes Secret-based database configuration.
 - Non-root backend container execution.
 - Restricted backend image contents.
 - Dedicated Docker ignore rules.
@@ -748,9 +1033,12 @@ Further improvements include:
 
 - Application and infrastructure least-privilege hardening.
 - More restrictive PostgreSQL permissions.
+- Kubernetes RBAC review.
+- Kubernetes Secret encryption and access review.
 - Deployment secret and permission review.
 - Container security scanning.
 - Network policy enforcement.
+- Persistent storage backup and recovery improvements.
 
 ## Project Status
 
@@ -784,8 +1072,8 @@ Further improvements include:
 - [x] Automated SSH deployment.
 - [x] Pinned SSH host fingerprint verification.
 - [x] Automated deployment rollback.
-- [x] PostgreSQL backup automation.
-- [x] PostgreSQL restore automation.
+- [x] PostgreSQL backup automation for Docker Compose.
+- [x] PostgreSQL restore automation for Docker Compose.
 - [x] Backup archive validation.
 - [x] Seven-backup retention policy configuration.
 - [x] Daily cron scheduling.
@@ -794,13 +1082,29 @@ Further improvements include:
 - [x] Backup and restore documentation.
 - [x] Development progress documentation.
 - [x] Troubleshooting and incident documentation.
-- [x] Deployment and infrastructure security hardening.
+- [x] K3s single-node cluster installation.
+- [x] Kubernetes namespace and configuration resources.
+- [x] Kubernetes PostgreSQL StatefulSet.
+- [x] PersistentVolumeClaim provisioning.
+- [x] Kubernetes backend Deployment and Service.
+- [x] Kubernetes frontend Deployment and Service.
+- [x] Kubernetes health probes and resource configuration.
+- [x] Traefik Ingress configuration.
+- [x] Application access through `shelf.local`.
+- [x] PostgreSQL persistence verification after Pod restart.
+- [x] PostgreSQL migration from Docker Compose to K3s.
+- [x] Imported database schema and record verification.
+- [x] Application verification after database cutover.
 
 ### Planned
 
-- [ ] Kubernetes deployment using K3s.
+- [ ] Kubernetes deployment automation through GitHub Actions.
 - [ ] Helm chart development.
-- [ ] Kubernetes networking and resource management.
+- [ ] Kubernetes resource and networking improvements.
+- [ ] Kubernetes NetworkPolicies.
+- [ ] Kubernetes RBAC hardening.
+- [ ] Kubernetes-specific PostgreSQL backup and restore automation.
+- [ ] Off-site database backups.
 - [ ] Prometheus deployment.
 - [ ] Grafana dashboards.
 - [ ] Alerting configuration.
@@ -815,6 +1119,7 @@ The main objectives are to gain practical experience with:
 - Linux server administration.
 - Containerization and Docker.
 - Docker Compose orchestration.
+- Kubernetes and K3s.
 - CI/CD automation.
 - Container registries and image management.
 - Image signing and supply-chain security.
@@ -824,7 +1129,7 @@ The main objectives are to gain practical experience with:
 - Database operations, migrations, and backup strategies.
 - Integration testing with PostgreSQL.
 - Monitoring, metrics, and alerting.
-- Kubernetes and Helm.
+- Helm and Kubernetes resource management.
 - Infrastructure as Code.
 - Infrastructure documentation and operational practices.
 
